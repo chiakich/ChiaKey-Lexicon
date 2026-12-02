@@ -1243,9 +1243,6 @@ fn import_chiaki_tw_pmi_bigrams(
     import_results: &mut Vec<ImportResult>,
 ) -> Result<()> {
     let path = &paths.chiaki_tw_pmi_bigrams;
-    if !path.exists() {
-        return Ok(());
-    }
     let (pairs, seen, skipped) = importers::parse_pmi_pairs(path)?;
     // The reviewed overlays import after this step; read them now so no PMI row outranks them.
     let mut manual = importers::parse_bigram_overlay(&paths.chiaki_web_overlay_bigrams, cfg)?.0;

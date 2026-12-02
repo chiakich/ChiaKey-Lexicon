@@ -34,7 +34,11 @@ previous<TAB>current<TAB>pmi
 - 只計算出現 2 次以上的詞對。
 - 列的順序就是匯入的優先順序：依 `count × pmi` 由大到小，同分再依 `previous`、`current` 排序。
 
-檔案不含讀音。讀音在 release 時從最終的 `unigrams` 表展開，所以詞庫讀音更新後，這個檔案不必重新產生。
+檔案不含讀音。讀音在 release 時從最終的 `unigrams` 表展開，所以詞庫讀音更新後，已收錄的詞對會自動套用新讀音，不必重新產生。
+
+但產生器在建置時也會依當時的讀音篩選詞對（〈Release 匯入規則〉第 4 點的「不拆整詞」，以及〈產生方式〉的新詞對名額）。讀音變動若讓先前被排除的詞對變得可用，這些詞對不在檔案裡，仍須重新產生本檔才會收入。
+
+`pmi.tsv` 是 release 的必要輸入，跟 `chiaki-tw-homophone-bigram/bigrams.tsv` 一樣；缺檔時 release 會在匯入這一層時報錯中止。
 
 ## Release 匯入規則
 
