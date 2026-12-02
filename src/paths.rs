@@ -1,15 +1,15 @@
 use crate::config::{
     Config, BONEYARD_SOURCE_ID, BOPOMOFO_CORRECTION_VENDOR_PATH, BPMF_EXT_SOURCE_ID,
     BPMF_EXT_VENDOR_PATH, CANNED_MESSAGES_VENDOR_PATH, CHIAKEY_AUTO_HOTWORDS_SOURCE_ID,
-    CHIAKI_TW_HOMOPHONE_SOURCE_ID, CHIAKI_WEB_OVERLAY_SOURCE_ID, CJ_EXT_VENDOR_PATH,
-    CJ_PUNCTUATIONS_HALFWIDTH_VENDOR_PATH, CJ_PUNCTUATIONS_MIXEDWIDTH_VENDOR_PATH,
-    FRAGMENT_DENYLIST_SOURCE_ID, LIBCHEWING_SOURCE_ID, MODULE_CIN_SOURCE_ID,
-    MOZC_EMOTICON_CATEGORIZED_PATH, MOZC_EMOTICON_SOURCE_ID, MOZC_EMOTICON_TSV_PATH,
-    OPENFORMOSA_COMMON_VOICE_SOURCE_ID, OVERLAY_SOURCE_ID, PREPOPULATED_SERVICE_SOURCE_ID,
-    PUNCTUATION_SOURCE_ID, PUNCTUATION_VENDOR_PATH, RIME_CONVERSION_SOURCE_ID,
-    RIME_ESSAY_SOURCE_ID, SIMPLEX_EXT_VENDOR_PATH, SYMBOL_OVERLAY_ALTERNATIVES_PATH,
-    SYMBOL_OVERLAY_PATH, SYMBOL_OVERLAY_SOURCE_ID, TW_LY_TRANSCRIPT_SOURCE_ID,
-    UNIGRAM_EXCLUSIONS_SOURCE_ID,
+    CHIAKI_TW_HOMOPHONE_SOURCE_ID, CHIAKI_TW_PMI_SOURCE_ID, CHIAKI_WEB_OVERLAY_SOURCE_ID,
+    CJ_EXT_VENDOR_PATH, CJ_PUNCTUATIONS_HALFWIDTH_VENDOR_PATH,
+    CJ_PUNCTUATIONS_MIXEDWIDTH_VENDOR_PATH, FRAGMENT_DENYLIST_SOURCE_ID, LIBCHEWING_SOURCE_ID,
+    MODULE_CIN_SOURCE_ID, MOZC_EMOTICON_CATEGORIZED_PATH, MOZC_EMOTICON_SOURCE_ID,
+    MOZC_EMOTICON_TSV_PATH, OPENFORMOSA_COMMON_VOICE_SOURCE_ID, OVERLAY_SOURCE_ID,
+    PREPOPULATED_SERVICE_SOURCE_ID, PUNCTUATION_SOURCE_ID, PUNCTUATION_VENDOR_PATH,
+    RIME_CONVERSION_SOURCE_ID, RIME_ESSAY_SOURCE_ID, SIMPLEX_EXT_VENDOR_PATH,
+    SYMBOL_OVERLAY_ALTERNATIVES_PATH, SYMBOL_OVERLAY_PATH, SYMBOL_OVERLAY_SOURCE_ID,
+    TW_LY_TRANSCRIPT_SOURCE_ID, UNIGRAM_EXCLUSIONS_SOURCE_ID,
 };
 use std::path::PathBuf;
 
@@ -32,6 +32,7 @@ pub struct ReleasePaths {
     #[allow(dead_code)]
     pub tw_ly_transcript_source_dir: PathBuf,
     pub chiaki_tw_homophone_source_dir: PathBuf,
+    pub chiaki_tw_pmi_source_dir: PathBuf,
     pub fragment_denylist_source_dir: PathBuf,
     pub unigram_exclusions_source_dir: PathBuf,
     pub overlay_unigrams: PathBuf,
@@ -46,6 +47,7 @@ pub struct ReleasePaths {
     #[allow(dead_code)]
     pub tw_ly_transcript_bigrams: PathBuf,
     pub chiaki_tw_homophone_bigrams: PathBuf,
+    pub chiaki_tw_pmi_bigrams: PathBuf,
     pub naer_word_frequency: PathBuf,
     pub boneyard_inventory: PathBuf,
     pub punctuation_inventory: PathBuf,
@@ -109,6 +111,7 @@ impl ReleasePaths {
         let tw_ly_transcript_source_dir = cfg.root.join("sources").join(TW_LY_TRANSCRIPT_SOURCE_ID);
         let chiaki_tw_homophone_source_dir =
             cfg.root.join("sources").join(CHIAKI_TW_HOMOPHONE_SOURCE_ID);
+        let chiaki_tw_pmi_source_dir = cfg.root.join("sources").join(CHIAKI_TW_PMI_SOURCE_ID);
         let fragment_denylist_source_dir =
             cfg.root.join("sources").join(FRAGMENT_DENYLIST_SOURCE_ID);
         let unigram_exclusions_source_dir =
@@ -129,6 +132,7 @@ impl ReleasePaths {
                 .join("bigrams.tsv"),
             tw_ly_transcript_bigrams: tw_ly_transcript_source_dir.join("bigrams.tsv"),
             chiaki_tw_homophone_bigrams: chiaki_tw_homophone_source_dir.join("bigrams.tsv"),
+            chiaki_tw_pmi_bigrams: chiaki_tw_pmi_source_dir.join("pmi.tsv"),
             naer_word_frequency: cfg
                 .root
                 .join("sources")
@@ -182,6 +186,7 @@ impl ReleasePaths {
             openformosa_common_voice_source_dir,
             tw_ly_transcript_source_dir,
             chiaki_tw_homophone_source_dir,
+            chiaki_tw_pmi_source_dir,
             fragment_denylist_source_dir,
             unigram_exclusions_source_dir,
             db_filename,
