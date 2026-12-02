@@ -313,6 +313,37 @@ struct CodeIndex {
     code_best: HashMap<String, (f64, u64)>,
     // (code, phrase) -> weight
     entry_weight: HashMap<(String, String), f64>,
+    // code -> its two strongest distinct phrases, so a tie is visible without a scan
+    code_top: HashMap<String, Vec<(f64, String)>>,
+}
+
+fn build_code_top(entry_weight: &HashMap<(String, String), f64>) -> HashMap<String, Vec<(f64, String)>> {
+    let mut code_top = HashMap::<String, Vec<(f64, String)>>::new();
+    for ((code, phrase), weight) in entry_weight {
+        let top = code_top.entry(code.clone()).or_default();
+        top.push((*weight, phrase.clone()));
+        // phrase order breaks weight ties so the result does not depend on hash order
+        top.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(&b.1)));
+        top.truncate(2);
+    }
+    code_top
+}
+
+// Best weight among the other phrases at `code`.
+fn rival_best(index: &CodeIndex, code: &str, phrase: &str) -> Option<f64> {
+    index
+        .code_top
+        .get(code)?
+        .iter()
+        .find(|(_, p)| p != phrase)
+        .map(|(w, _)| *w)
+}
+
+// A tie counts as losing: the walker's pick between equal weights is arbitrary.
+fn loses_at(index: &CodeIndex, code: &str, phrase: &str) -> Option<f64> {
+    let own = *index.entry_weight.get(&(code.to_string(), phrase.to_string()))?;
+    let rival = rival_best(index, code, phrase)?;
+    (rival >= own).then_some(rival - own)
 }
 
 fn load_code_index(path: &str) -> io::Result<CodeIndex> {
@@ -366,11 +397,13 @@ fn load_code_index(path: &str) -> io::Result<CodeIndex> {
             .or_default()
             .push(phrase.clone());
     }
+    let code_top = build_code_top(&entry_weight);
     Ok(CodeIndex {
         phrase_codes,
         code_phrases,
         code_best,
         entry_weight,
+        code_top,
     })
 }
 
@@ -378,23 +411,20 @@ fn load_code_index(path: &str) -> io::Result<CodeIndex> {
 enum Verdict {
     NotInDict,
     NoCompetitor,  // unique at its code: unigram already wins
-    AlreadyTop,    // has rivals but is the best: unigram already wins
-    Contested(f64) // loses by this margin: a bigram can actually change the result
+    AlreadyTop,    // has rivals but strictly outweighs them: unigram already wins
+    Contested(f64) // loses or ties by this margin: a bigram can actually change the result
 }
 
 fn verdict(index: &CodeIndex, phrase: &str) -> Verdict {
-    let Some((code, own)) = primary_code(index, phrase) else {
+    let Some((code, _)) = primary_code(index, phrase) else {
         return Verdict::NotInDict;
     };
-    let Some(&(best, count)) = index.code_best.get(&code) else {
-        return Verdict::NotInDict;
-    };
-    if count <= 1 {
-        Verdict::NoCompetitor
-    } else if own >= best {
-        Verdict::AlreadyTop
-    } else {
-        Verdict::Contested(best - own)
+    if rival_best(index, &code, phrase).is_none() {
+        return Verdict::NoCompetitor;
+    }
+    match loses_at(index, &code, phrase) {
+        Some(margin) => Verdict::Contested(margin),
+        None => Verdict::AlreadyTop,
     }
 }
 
@@ -777,6 +807,8 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut all_readings = false;
     let mut prev_primary_reading = false;
     let mut all_cur_readings = false;
+    let mut prev_side = false;
+    let mut boost = 1.5_f64;
     let mut rival_evidence = None;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -795,6 +827,10 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "--prev-primary-reading" => prev_primary_reading = true,
             // opt-in, measured as a regression — see contested_codes
             "--all-cur-readings" => all_cur_readings = true,
+            // only a walk that revises the previous word from the next bigram uses these
+            "--prev-side" => prev_side = true,
+            // stats only: replays the release calibration to count rows that can flip
+            "--boost" => boost = iter.next().and_then(|v| v.parse().ok()).unwrap_or(1.5),
             other => return Err(format!("unexpected emit argument: {other}").into()),
         }
     }
@@ -823,8 +859,10 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let reader = BufReader::new(File::open(input.ok_or("--input required")?)?);
-    let mut rows = Vec::<(String, String, String, f64)>::new();
+    // (qstring, previous, current, doc_count, from the previous side)
+    let mut rows = Vec::<(String, String, String, f64, bool)>::new();
     let mut lost_to_rival = 0u64;
+    let (mut prev_side_lost, mut prev_side_de, mut prev_side_dup) = (0u64, 0u64, 0u64);
     let (mut ambiguous_prev, mut not_contested, mut seen_dup) = (0u64, 0u64, 0u64);
     let mut de_particle = 0u64;
     let mut title_surname = 0u64;
@@ -888,7 +926,28 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             contested_code(&index, cur).into_iter().collect()
         };
         if cur_codes.is_empty() {
-            not_contested += 1;
+            // a contested current is left to the current-side checks below
+            let prev_code = if prev_side { contested_code(&index, prev) } else { None };
+            let cur_code = primary_code(&index, cur).map(|(code, _)| code);
+            let (Some(prev_code), Some(cur_code)) = (prev_code, cur_code) else {
+                not_contested += 1;
+                continue;
+            };
+            // same reason as the current side: tone separates these in the IME
+            if matches!(prev, "的" | "地" | "得") {
+                prev_side_de += 1;
+                continue;
+            }
+            if !evidence.is_empty() && prev_outvoted(&index, &lexicon.words, &evidence, &prev_code, prev, cur) {
+                prev_side_lost += 1;
+                continue;
+            }
+            let qstring = format!("{prev_code} {cur_code}");
+            if !seen.insert((qstring.clone(), prev.to_string(), cur.to_string())) {
+                prev_side_dup += 1;
+                continue;
+            }
+            rows.push((qstring, prev.to_string(), cur.to_string(), docfreq, true));
             continue;
         }
         for cur_code in &cur_codes {
@@ -914,14 +973,9 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                         // same word with one character changed (裡/裏, 紀念/記念) and
                         // `prev + rival` is a dictionary compound, so segmentation merged
                         // it away and its zero count is an artifact rather than disuse.
-                        let minimal_pair = phrase.chars().count() == cur.chars().count()
-                            && phrase
-                                .chars()
-                                .zip(cur.chars())
-                                .filter(|(a, b)| a != b)
-                                .count()
-                                == 1;
-                        if minimal_pair && lexicon.words.contains_key(&format!("{prev}{phrase}")) {
+                        if is_minimal_pair(phrase, cur)
+                            && lexicon.words.contains_key(&format!("{prev}{phrase}"))
+                        {
                             return true;
                         }
                         evidence
@@ -942,7 +996,7 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                     seen_dup += 1;
                     continue;
                 }
-                rows.push((qstring, prev.to_string(), cur.to_string(), docfreq));
+                rows.push((qstring, prev.to_string(), cur.to_string(), docfreq, false));
             }
         }
     }
@@ -958,12 +1012,26 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut out = BufWriter::new(File::create(out_path.ok_or("--out required")?)?);
     writeln!(out, "# qstring\tprevious\tcurrent\tprobability")?;
     let mut emitted: Vec<String> = Vec::with_capacity(rows.len());
-    for (qstring, prev, cur, docfreq) in &rows {
+    let (mut prev_side_rows, mut prev_side_can_flip) = (0u64, 0u64);
+    for (qstring, prev, cur, docfreq, from_prev) in &rows {
         let raw = if denominator <= f64::EPSILON {
             CEIL
         } else {
             CEIL - SPAN * (max_doc / docfreq).ln() / denominator
         };
+        if *from_prev {
+            prev_side_rows += 1;
+            // ignores the walk's top-16 cut, so this is an upper bound
+            let mut codes = qstring.split(' ');
+            let (prev_code, cur_code) = (codes.next().unwrap_or(""), codes.next().unwrap_or(""));
+            let cur_unigram = index.entry_weight.get(&(cur_code.to_string(), cur.clone()));
+            if let (Some(&u), Some(gap)) = (cur_unigram, loses_at(&index, prev_code, prev)) {
+                let gain = (u + boost + (raw - CEIL)).min(-0.05) - u;
+                if gain > gap {
+                    prev_side_can_flip += 1;
+                }
+            }
+        }
         emitted.push(format!("{qstring}\t{prev}\t{cur}\t{raw:.6}"));
     }
     emitted.sort();
@@ -971,10 +1039,45 @@ fn emit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         writeln!(out, "{line}")?;
     }
     eprintln!(
-        "emitted={} ambiguous_prev_skipped={ambiguous_prev} current_not_contested={not_contested} de_particle_skipped={de_particle} title_surname_skipped={title_surname} lost_to_rival={lost_to_rival} duplicate_keys={seen_dup}",
+        "emitted={} ambiguous_prev_skipped={ambiguous_prev} current_not_contested={not_contested} de_particle_skipped={de_particle} title_surname_skipped={title_surname} lost_to_rival={lost_to_rival} duplicate_keys={seen_dup} max_doc={max_doc} min_doc={min_doc}",
         emitted.len()
     );
+    if prev_side {
+        eprintln!(
+            "prev_side_emitted={prev_side_rows} prev_side_can_flip={prev_side_can_flip} prev_side_lost_to_rival={prev_side_lost} prev_side_de_particle_skipped={prev_side_de} prev_side_duplicate_keys={prev_side_dup}"
+        );
+    }
     Ok(())
+}
+
+// Mirror of the current-side evidence check, seen from the left.
+fn prev_outvoted(
+    index: &CodeIndex,
+    words: &HashMap<String, f64>,
+    evidence: &HashMap<(String, String), u64>,
+    prev_code: &str,
+    prev: &str,
+    cur: &str,
+) -> bool {
+    let count = |p: &str| evidence.get(&(p.to_string(), cur.to_string())).copied().unwrap_or(0);
+    let own = count(prev);
+    index.code_phrases.get(prev_code).is_some_and(|phrases| {
+        phrases.iter().any(|phrase| {
+            if phrase == prev {
+                return false;
+            }
+            // same segmentation artifact as the current side
+            if is_minimal_pair(phrase, prev) && words.contains_key(&format!("{phrase}{cur}")) {
+                return true;
+            }
+            count(phrase) > own
+        })
+    })
+}
+
+// Same length, one character apart: 裡/裏, 紀念/記念.
+fn is_minimal_pair(a: &str, b: &str) -> bool {
+    a.chars().count() == b.chars().count() && a.chars().zip(b.chars()).filter(|(x, y)| x != y).count() == 1
 }
 
 // The word's usual reading: highest own weight across its codes. Ties keep the
@@ -995,13 +1098,8 @@ fn primary_code(index: &CodeIndex, phrase: &str) -> Option<(String, f64)> {
 // the shipping behaviour; see contested_codes for why covering every reading was
 // measured and rejected.
 fn contested_code(index: &CodeIndex, phrase: &str) -> Option<String> {
-    let (code, own) = primary_code(index, phrase)?;
-    let (code_best, count) = *index.code_best.get(&code)?;
-    if count > 1 && own < code_best {
-        Some(code)
-    } else {
-        None
-    }
+    let (code, _) = primary_code(index, phrase)?;
+    loses_at(index, &code, phrase).map(|_| code)
 }
 
 // Every reading where `phrase` loses at its own code, not just the usual one.
@@ -1026,13 +1124,7 @@ fn contested_codes(index: &CodeIndex, phrase: &str) -> Vec<String> {
         if !seen.insert(code.as_str()) {
             continue;
         }
-        let Some(&own) = index.entry_weight.get(&(code.clone(), phrase.to_string())) else {
-            continue;
-        };
-        let Some(&(code_best, count)) = index.code_best.get(code) else {
-            continue;
-        };
-        if count > 1 && own < code_best {
+        if loses_at(index, code, phrase).is_some() {
             contested.push(code.clone());
         }
     }
@@ -1058,7 +1150,10 @@ mod tests {
             if *weight > slot.0 {
                 slot.0 = *weight;
             }
-            entry_weight.insert((code.to_string(), phrase.to_string()), *weight);
+            let slot = entry_weight.entry((code.to_string(), phrase.to_string())).or_insert(*weight);
+            if *weight > *slot {
+                *slot = *weight;
+            }
         }
         let mut code_phrases = HashMap::<String, Vec<String>>::new();
         for (code, phrase) in entry_weight.keys() {
@@ -1067,12 +1162,65 @@ mod tests {
                 .or_default()
                 .push(phrase.clone());
         }
+        let code_top = build_code_top(&entry_weight);
         CodeIndex {
             phrase_codes,
             code_phrases,
             code_best,
             entry_weight,
+            code_top,
         }
+    }
+
+    // 在 and 再 both weigh -0.892675 at `_d` in the real lexicon
+    #[test]
+    fn a_tied_top_is_contested_on_both_sides() {
+        let index = index_from(&[("_d", "在", -0.892675), ("_d", "再", -0.892675), ("_d", "載", -2.1)]);
+        assert_eq!(contested_code(&index, "在").as_deref(), Some("_d"));
+        assert_eq!(contested_code(&index, "再").as_deref(), Some("_d"));
+        assert!(matches!(verdict(&index, "在"), Verdict::Contested(m) if m == 0.0));
+        assert!(contested_code(&index, "載").is_some());
+    }
+
+    #[test]
+    fn prev_side_rows_need_previous_to_lead_its_homophones_before_current() {
+        let index = index_from(&[("_d", "在", -0.892675), ("_d", "再", -0.892675)]);
+        let words = HashMap::new();
+        let ev = |pairs: &[(&str, &str, u64)]| {
+            pairs
+                .iter()
+                .map(|(p, c, n)| ((p.to_string(), c.to_string()), *n))
+                .collect::<HashMap<_, _>>()
+        };
+        let evidence = ev(&[("再", "說", 900), ("在", "說", 40)]);
+        assert!(!prev_outvoted(&index, &words, &evidence, "_d", "再", "說"));
+        assert!(prev_outvoted(&index, &words, &evidence, "_d", "在", "說"));
+    }
+
+    #[test]
+    fn prev_side_treats_a_merged_compound_rival_as_attested() {
+        let index = index_from(&[("x", "裡", -1.0), ("x", "裏", -1.5)]);
+        let mut words = HashMap::new();
+        words.insert("裡面".to_string(), -1.0);
+        let evidence: HashMap<(String, String), u64> = [(("裏".to_string(), "面".to_string()), 9)].into();
+        assert!(prev_outvoted(&index, &words, &evidence, "x", "裏", "面"));
+    }
+
+    #[test]
+    fn a_unique_best_stays_already_top() {
+        let index = index_from(&[("_d", "在", -0.89), ("_d", "再", -0.95)]);
+        assert!(matches!(verdict(&index, "在"), Verdict::AlreadyTop));
+        assert!(contested_code(&index, "在").is_none());
+        assert_eq!(contested_code(&index, "再").as_deref(), Some("_d"));
+    }
+
+    #[test]
+    fn a_duplicate_row_is_not_a_tie_with_itself() {
+        let index = index_from(&[("_d", "在", -0.89), ("_d", "在", -0.89)]);
+        assert!(matches!(verdict(&index, "在"), Verdict::NoCompetitor));
+        assert!(contested_code(&index, "在").is_none());
+        let index = index_from(&[("_d", "在", -0.89), ("_d", "在", -0.89), ("_d", "再", -1.2)]);
+        assert!(matches!(verdict(&index, "在"), Verdict::AlreadyTop));
     }
 
     // 粘's real numbers: both readings weigh -1.806039, and it loses at both — to

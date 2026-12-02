@@ -164,6 +164,7 @@ pub fn run() -> Result<()> {
     // written, -0.5% on the other three registers). The source directory and its
     // research notes are kept for provenance.
     import_chiaki_tw_homophone_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
+    import_chiaki_tw_pmi_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     import_chiaki_web_bigrams(
         &mut conn,
         &cfg,
@@ -1232,6 +1233,43 @@ fn reorder_unigrams_by_frequency(
         records: Vec::new(),
     });
 
+    Ok(())
+}
+
+fn import_chiaki_tw_pmi_bigrams(
+    conn: &mut Connection,
+    cfg: &Config,
+    paths: &ReleasePaths,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let path = &paths.chiaki_tw_pmi_bigrams;
+    let (pairs, seen, skipped) = importers::parse_pmi_pairs(path)?;
+    // The reviewed overlays import after this step; read them now so no PMI row outranks them.
+    let mut manual = importers::parse_bigram_overlay(&paths.chiaki_web_overlay_bigrams, cfg)?.0;
+    manual.extend(importers::parse_bigram_overlay(&paths.overlay_bigrams, cfg)?.0);
+    let (readings_by_word, words_by_reading) = db::load_bigram_readings(conn)?;
+    let unigrams = db::load_best_unigram_weights_by_current_and_qstring(conn)?;
+    let existing = db::load_bigram_scores(conn)?;
+    let plan = importers::plan_pmi_bigrams(
+        &pairs,
+        &readings_by_word,
+        &words_by_reading,
+        &unigrams,
+        &existing,
+        &manual,
+        importers::PMI_BIGRAM_NEW_ROWS,
+    );
+    let result = db::apply_pmi_bigrams(
+        conn,
+        &plan.raised,
+        &plan.added,
+        &repo_relative(&cfg.root, path)?,
+        "chiaki-tw-pmi-bigrams",
+        &sha256_file(path)?,
+        seen,
+        skipped,
+    )?;
+    import_results.push(result);
     Ok(())
 }
 

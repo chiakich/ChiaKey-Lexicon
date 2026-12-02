@@ -55,6 +55,8 @@ pub const GENERATED_CHARACTER_EVIDENCE_SOURCE_ID: &str = "generated-character-ph
 pub const OPENFORMOSA_COMMON_VOICE_SOURCE_ID: &str = "openformosa-common-voice-25-zh-tw";
 pub const TW_LY_TRANSCRIPT_SOURCE_ID: &str = "tw-ly-transcript";
 pub const CHIAKI_TW_HOMOPHONE_SOURCE_ID: &str = "chiaki-tw-homophone-bigram";
+pub const CHIAKI_TW_PMI_SOURCE_ID: &str = "chiaki-tw-pmi-bigram";
+pub const CHIAKI_TW_PMI_SOURCE_NAME: &str = "Chiaki.C Taiwanese word-pair PMI bigram scores";
 // retired alongside the tw-ly-transcript bigram import; kept for provenance
 #[allow(dead_code)]
 pub const TW_LY_TRANSCRIPT_SOURCE_NAME: &str = "Legislative Yuan gazette Q&A transcript overlay";

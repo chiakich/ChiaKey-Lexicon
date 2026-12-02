@@ -43,7 +43,7 @@ cd sources/chiaki-tw-homophone-bigram/pipeline && cargo build --release
 
 前置：`normalized/smart-mandarin.tsv`（repo 根目錄 `cargo run --release -- prepare-release`）。詞庫要先定版再跑，因為詞庫會改變斷詞與撞碼判定。
 
-2026-08-03 重建用的九個語料檔與行數（可用 `wc -l` 對）：`govnews-train.txt` 57,460、`ntpc-train.txt` 324,621、`ntpc-test.txt` 326,069、`ly-train.txt` 1,783,880、`ly-test.txt` 182,907、`ptt-95.txt` 2,909,870、`ptt-gold5.txt` 156,656、`plurk.txt` 102,484、`wiki.txt` 892,029，合計 6,735,976。
+2026-08-03 重建用的九個語料檔與行數（可用 `wc -l` 對）：`govnews-train.txt` 57,460、`ntpc-train.txt` 324,621、`ntpc-test.txt` 326,069、`ly-train.txt` 1,783,880、`ly-test.txt` 182,907、`ptt-95.txt` 2,909,870、`ptt-gold5.txt` 156,656、`plurk.txt` 102,484、`wiki.txt` 892,029，合計 6,735,976。2026-12-02 重建沿用同一組九個檔。
 
 立法院兩個檔案是這次從 `tmp/ly-gazette/docs` 重新萃取的：依 `index.json` 的 term／session 把 11-2 切出去當測試集（train 6,232 份、test 617 份），再各跑一次 `scripts/corpus/extract-ly-speech.mjs`。政府新聞的四家端點多已失效，這次用的是既有的 `govnews-train.txt`。
 
@@ -67,11 +67,14 @@ awk -F'\t' 'NR>1 && $4>=3 && NF==4' data/pairs-all.tsv > data/pairs-eligible.tsv
 #    否則對手的真實計數會被當成 0
 #    --prev-primary-reading 是出貨設定：多音 previous 綁到它的常用讀音，
 #    不加這個旗標會整批棄用（2026-08-02 以前的行為）
+#    --prev-side 另外保留「previous 落後或平手、current 已勝出」的配對，
+#    只對 Viterbi walk 有用；不加就只有 current 側（見 ../README.md〈平手與 previous 側〉）
 ./target/release/chiakey-bigram-pipeline emit \
   --lexicon ../../../normalized/smart-mandarin.tsv \
   --input data/pairs-eligible.tsv \
   --rival-evidence data/pairs-all.tsv \
   --prev-primary-reading \
+  --prev-side \
   --out ../bigrams.tsv
 
 # 5. 客觀關卡：每個語域分別跑，比較改動前後
@@ -87,7 +90,9 @@ awk -F'\t' 'NR>1 && $4>=3 && NF==4' data/pairs-all.tsv > data/pairs-eligible.tsv
 
 ## 幾件要知道的事
 
-- **重產不會得到一樣的 394,267 列**，因為詞庫已經變了（撞碼判定與斷詞都跟著變），這也正是重產的目的。`evaluate` 的數字要重新量，不要沿用 [../README.md](../README.md) 附錄裡的數值。
+- **重產不會得到一樣的 816,296 列**（2026-12-02 版），因為詞庫已經變了（撞碼判定與斷詞都跟著變），這也正是重產的目的。`evaluate` 的數字要重新量，不要沿用 [../README.md](../README.md) 附錄裡的數值。
+- `evaluate` 看不見 `--prev-side` 的列：它們落在 `current` 本來就勝出的位置，既不算修對也不算搶錯。比較有沒有加這個旗標，要用 walker 端的 gold set。
+- `emit` 會印出 `prev_side_can_flip`：重播 release 校準（`--boost`，預設 1.5）後，加分大於 previous 與對手差距的列數。
 - `--all-prev-readings`（每個讀音各發一列）已量測，未採用：淨值與 `--prev-primary-reading` 完全相同，列數卻多 27%。相同不是巧合——`evaluate` 不看 `previous` 的讀音，多出來的列剛好全部落在它的盲區，所以那 27% 的風險是未量測的。
 - `evaluate` 的 key 是 `(previous 文字, current, current 讀音)`。要比較兩種 `previous` 讀音政策，這個工具量不出來，得先讓它知道使用者打的是哪個讀音。
 - repo 根目錄的 `src/bigram.rs`（`build-bigram-stats`）是另一個較舊的實作，缺步驟 7 與步驟 10，沒有產生過出貨資料，不要誤改那一份。

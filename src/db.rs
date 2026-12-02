@@ -412,6 +412,114 @@ pub fn apply_associated_phrase_records(
     })
 }
 
+pub fn load_bigram_readings(
+    conn: &Connection,
+) -> Result<(
+    HashMap<String, Vec<String>>,
+    HashMap<String, HashSet<String>>,
+)> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT qstring, current FROM unigrams
+         WHERE probability < 0 AND current <> ''
+           AND qstring NOT LIKE '\\_punctuation%' ESCAPE '\\'
+           AND qstring NOT LIKE '\\_ctrl%' ESCAPE '\\'",
+    )?;
+    let mut by_word: HashMap<String, Vec<String>> = HashMap::new();
+    let mut by_reading: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let qstring: String = row.get(0)?;
+        let current: String = row.get(1)?;
+        by_word
+            .entry(current.clone())
+            .or_default()
+            .push(qstring.clone());
+        by_reading.entry(qstring).or_default().insert(current);
+    }
+    for qstrings in by_word.values_mut() {
+        qstrings.sort();
+    }
+    Ok((by_word, by_reading))
+}
+
+pub fn load_bigram_scores(conn: &Connection) -> Result<HashMap<(String, String, String), f64>> {
+    let mut stmt = conn.prepare(
+        "SELECT qstring, previous, current, MAX(probability) FROM bigrams
+         GROUP BY qstring, previous, current",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            (
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ),
+            row.get::<_, f64>(3)?,
+        ))
+    })?;
+    rows.collect::<std::result::Result<HashMap<_, _>, _>>()
+        .map_err(Into::into)
+}
+
+pub fn apply_pmi_bigrams(
+    conn: &mut Connection,
+    raised: &[BigramRecord],
+    added: &[BigramRecord],
+    source_path: &str,
+    kind: &str,
+    source_sha256: &str,
+    seen: usize,
+    skipped: usize,
+) -> Result<ImportResult> {
+    let tx = conn.transaction()?;
+    {
+        let mut raise = tx.prepare(
+            "UPDATE bigrams SET probability = ?4
+             WHERE qstring = ?1 AND previous = ?2 AND current = ?3 AND probability < ?4",
+        )?;
+        for record in raised {
+            raise.execute(params![
+                record.qstring,
+                record.previous,
+                record.current,
+                record.probability
+            ])?;
+        }
+        let mut insert = tx.prepare("INSERT INTO bigrams VALUES(?1, ?2, ?3, ?4)")?;
+        for record in added {
+            insert.execute(params![
+                record.qstring,
+                record.previous,
+                record.current,
+                record.probability
+            ])?;
+        }
+    }
+    tx.execute(
+        "DELETE FROM chiaki_db_sources WHERE source = ?1",
+        params![source_path],
+    )?;
+    tx.execute(
+        "INSERT INTO chiaki_db_sources VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            source_path,
+            kind,
+            source_sha256,
+            seen as i64,
+            (raised.len() + added.len()) as i64,
+            skipped as i64
+        ],
+    )?;
+    tx.commit()?;
+    Ok(ImportResult {
+        source_path: source_path.to_string(),
+        seen,
+        added: raised.len() + added.len(),
+        skipped,
+        records: Vec::new(),
+    })
+}
+
 pub fn apply_bigram_records(
     conn: &mut Connection,
     records: &[BigramRecord],
