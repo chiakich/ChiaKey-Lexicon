@@ -933,6 +933,131 @@ pub fn calibrate_bigram_boost(
     records
 }
 
+const PMI_BIGRAM_LAMBDA: f64 = 0.5;
+pub const PMI_BIGRAM_NEW_ROWS: usize = 400_000;
+const PMI_BIGRAM_MANUAL_MARGIN: f64 = 0.001;
+
+pub struct PmiPair {
+    pub previous: String,
+    pub current: String,
+    pub pmi: f64,
+}
+
+pub struct PmiBigramPlan {
+    pub raised: Vec<BigramRecord>,
+    pub added: Vec<BigramRecord>,
+}
+
+pub fn parse_pmi_pairs(path: &Path) -> Result<(Vec<PmiPair>, usize, usize)> {
+    let file = File::open(path).with_context(|| format!("read {}", path.display()))?;
+    let mut pairs = Vec::new();
+    let mut seen = 0;
+    let mut skipped = 0;
+    for (line_number, line) in BufReader::new(file).lines().enumerate() {
+        let line = line?;
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        seen += 1;
+        let parts = line.split('\t').collect::<Vec<_>>();
+        if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let pmi: f64 = parts[2]
+            .parse()
+            .with_context(|| format!("invalid pmi {}:{}", path.display(), line_number + 1))?;
+        if !pmi.is_finite() || pmi <= 0.0 {
+            skipped += 1;
+            continue;
+        }
+        pairs.push(PmiPair {
+            previous: parts[0].to_string(),
+            current: parts[1].to_string(),
+            pmi,
+        });
+    }
+    Ok((pairs, seen, skipped))
+}
+
+// Pairs come best first; existing rows are only ever raised, new rows fill up to `new_rows`.
+pub fn plan_pmi_bigrams(
+    pairs: &[PmiPair],
+    readings_by_word: &HashMap<String, Vec<String>>,
+    words_by_reading: &HashMap<String, HashSet<String>>,
+    unigram_by_current_and_qstring: &HashMap<(String, String), f64>,
+    existing: &HashMap<(String, String, String), f64>,
+    manual: &[BigramRecord],
+    new_rows: usize,
+) -> PmiBigramPlan {
+    let manual_keys: HashSet<(&str, &str, &str)> = manual
+        .iter()
+        .map(|r| (r.qstring.as_str(), r.previous.as_str(), r.current.as_str()))
+        .collect();
+    let mut manual_caps: HashMap<(&str, &str), f64> = HashMap::new();
+    for r in manual {
+        let cap = manual_caps
+            .entry((r.qstring.as_str(), r.previous.as_str()))
+            .or_insert(f64::INFINITY);
+        *cap = cap.min(r.probability - PMI_BIGRAM_MANUAL_MARGIN);
+    }
+
+    let mut plan = PmiBigramPlan {
+        raised: Vec::new(),
+        added: Vec::new(),
+    };
+    let mut planned: HashSet<(String, String, String)> = HashSet::new();
+    let empty = Vec::new();
+    for pair in pairs {
+        let joined = format!("{}{}", pair.previous, pair.current);
+        for qv in readings_by_word.get(&pair.previous).unwrap_or(&empty) {
+            for qw in readings_by_word.get(&pair.current).unwrap_or(&empty) {
+                // Boosting the split would outvote the lexicon word spelled by the joined reading.
+                if words_by_reading
+                    .get(&format!("{qv}{qw}"))
+                    .is_some_and(|words| words.iter().any(|w| *w != joined))
+                {
+                    continue;
+                }
+                let qstring = format!("{qv} {qw}");
+                if manual_keys.contains(&(
+                    qstring.as_str(),
+                    pair.previous.as_str(),
+                    pair.current.as_str(),
+                )) {
+                    continue;
+                }
+                let Some(unigram) =
+                    unigram_by_current_and_qstring.get(&(pair.current.clone(), qw.clone()))
+                else {
+                    continue;
+                };
+                let mut score = (unigram + PMI_BIGRAM_LAMBDA * pair.pmi).min(BIGRAM_PROB_CEILING);
+                if let Some(cap) = manual_caps.get(&(qstring.as_str(), pair.previous.as_str())) {
+                    score = score.min(*cap);
+                }
+                let key = (qstring, pair.previous.clone(), pair.current.clone());
+                if !planned.insert(key.clone()) {
+                    continue;
+                }
+                let record = BigramRecord {
+                    qstring: key.0.clone(),
+                    previous: key.1.clone(),
+                    current: key.2.clone(),
+                    probability: round6(score),
+                };
+                match existing.get(&key) {
+                    Some(old) if record.probability > *old => plan.raised.push(record),
+                    Some(_) => {}
+                    None if plan.added.len() < new_rows => plan.added.push(record),
+                    None => {}
+                }
+            }
+        }
+    }
+    plan
+}
+
 pub fn joined_phrase_records_from_bigrams(
     records: &[BigramRecord],
     existing_phrases: &HashSet<String>,
@@ -1705,7 +1830,9 @@ mod tests {
         RIME_OVERLAP_RERANK_MARGIN, RIME_SPLIT_RERANK_MAX_BOOST,
         SINGLE_CHAR_HOMOPHONE_RERANK_MARGIN,
     };
+    use super::{plan_pmi_bigrams, PmiPair, BIGRAM_PROB_CEILING};
     use crate::config::{Config, CHIAKI_WEB_OVERLAY_SOURCE_ID};
+    use crate::types::BigramRecord;
     use crate::types::ConversionRule;
     use std::collections::{HashMap, HashSet};
     use std::fs;
@@ -2957,6 +3084,175 @@ mod tests {
 
         assert_eq!(records.len(), 0);
         assert_eq!(skipped, 1);
+    }
+
+    fn pmi_fixture() -> (
+        HashMap<String, Vec<String>>,
+        HashMap<String, HashSet<String>>,
+        HashMap<(String, String), f64>,
+    ) {
+        let mut by_word = HashMap::new();
+        let mut by_reading: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut unigrams = HashMap::new();
+        for (q, w, p) in [
+            ("a", "甲", -2.0),
+            ("b", "乙", -2.0),
+            ("b", "丙", -3.0),
+            ("ab", "甲丙", -4.0),
+        ] {
+            by_word
+                .entry(w.to_string())
+                .or_insert_with(Vec::new)
+                .push(q.to_string());
+            by_reading
+                .entry(q.to_string())
+                .or_default()
+                .insert(w.to_string());
+            unigrams.insert((w.to_string(), q.to_string()), p);
+        }
+        (by_word, by_reading, unigrams)
+    }
+
+    fn pmi_pair(previous: &str, current: &str, pmi: f64) -> PmiPair {
+        PmiPair {
+            previous: previous.to_string(),
+            current: current.to_string(),
+            pmi,
+        }
+    }
+
+    fn bigram(q: &str, p: &str, c: &str, probability: f64) -> BigramRecord {
+        BigramRecord {
+            qstring: q.into(),
+            previous: p.into(),
+            current: c.into(),
+            probability,
+        }
+    }
+
+    #[test]
+    fn pmi_bigrams_only_raise_existing_rows_and_respect_the_ceiling() {
+        let (by_word, by_reading, unigrams) = pmi_fixture();
+        let mut existing = HashMap::new();
+        existing.insert(
+            ("x b".to_string(), "丁".to_string(), "乙".to_string()),
+            -1.0,
+        );
+        let mut by_word = by_word;
+        by_word.insert("丁".to_string(), vec!["x".to_string()]);
+        let plan = plan_pmi_bigrams(
+            &[pmi_pair("丁", "乙", 1.0), pmi_pair("丁", "丙", 9.0)],
+            &by_word,
+            &by_reading,
+            &unigrams,
+            &existing,
+            &[],
+            10,
+        );
+        assert!(
+            plan.raised.is_empty(),
+            "-2 + 0.5 is below the existing -1.0"
+        );
+        assert_eq!(plan.added.len(), 1);
+        assert_eq!(plan.added[0].probability, BIGRAM_PROB_CEILING);
+    }
+
+    #[test]
+    fn pmi_bigrams_raise_existing_rows_up_to_a_reviewed_cap() {
+        let (mut by_word, by_reading, unigrams) = pmi_fixture();
+        by_word.insert("丁".to_string(), vec!["x".to_string()]);
+        let key = ("x b".to_string(), "丁".to_string(), "乙".to_string());
+        let mut existing = HashMap::new();
+        existing.insert(key.clone(), -3.0);
+        let pairs = [pmi_pair("丁", "乙", 1.0)];
+
+        let plan = plan_pmi_bigrams(&pairs, &by_word, &by_reading, &unigrams, &existing, &[], 10);
+        assert_eq!(plan.raised.len(), 1);
+        assert_eq!(plan.raised[0].probability, -1.5);
+
+        let manual = vec![bigram("x b", "丁", "丙", -2.0)];
+        let plan = plan_pmi_bigrams(
+            &pairs,
+            &by_word,
+            &by_reading,
+            &unigrams,
+            &existing,
+            &manual,
+            10,
+        );
+        assert_eq!(plan.raised[0].probability, -2.001);
+
+        existing.insert(key, -2.5);
+        let manual = vec![bigram("x b", "丁", "丙", -2.5)];
+        let plan = plan_pmi_bigrams(
+            &pairs,
+            &by_word,
+            &by_reading,
+            &unigrams,
+            &existing,
+            &manual,
+            10,
+        );
+        assert!(
+            plan.raised.is_empty(),
+            "a cap below the old score never lowers it"
+        );
+    }
+
+    #[test]
+    fn pmi_bigrams_stay_below_reviewed_rows_in_the_same_context() {
+        let (by_word, by_reading, unigrams) = pmi_fixture();
+        let mut by_word = by_word;
+        by_word.insert("丁".to_string(), vec!["x".to_string()]);
+        let manual = vec![bigram("x b", "丁", "丙", -1.5)];
+        let plan = plan_pmi_bigrams(
+            &[pmi_pair("丁", "乙", 2.0), pmi_pair("丁", "丙", 4.0)],
+            &by_word,
+            &by_reading,
+            &unigrams,
+            &HashMap::new(),
+            &manual,
+            10,
+        );
+        assert_eq!(
+            plan.added.len(),
+            1,
+            "the reviewed key itself is left to its overlay"
+        );
+        assert_eq!(plan.added[0].current, "乙");
+        assert!(plan.added[0].probability < -1.5);
+    }
+
+    #[test]
+    fn pmi_bigrams_skip_splits_that_spell_another_lexicon_word() {
+        let (by_word, by_reading, unigrams) = pmi_fixture();
+        let plan = plan_pmi_bigrams(
+            &[pmi_pair("甲", "乙", 1.0), pmi_pair("甲", "丙", 1.0)],
+            &by_word,
+            &by_reading,
+            &unigrams,
+            &HashMap::new(),
+            &[],
+            10,
+        );
+        assert_eq!(
+            plan.added.len(),
+            1,
+            "甲乙 would outvote 甲丙 at the same reading"
+        );
+        assert_eq!(plan.added[0].current, "丙");
+
+        let plan = plan_pmi_bigrams(
+            &[pmi_pair("乙", "甲", 1.0), pmi_pair("丙", "甲", 1.0)],
+            &by_word,
+            &by_reading,
+            &unigrams,
+            &HashMap::new(),
+            &[],
+            1,
+        );
+        assert_eq!(plan.added.len(), 1, "new rows stop at the budget");
+        assert_eq!(plan.added[0].previous, "乙");
     }
 
     fn test_config() -> Config {

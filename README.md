@@ -146,6 +146,7 @@ stored = min( unigram(current) + boost + (raw − raw_max_of_source), −0.05 )
 - `chiaki-symbols-overlay`：補 `_punctuation_list` 缺漏符號與 runtime 標點候選。
 - `chiaki-web-overlay`：網路用語 unigram/bigram 補充。
 - `chiaki-tw-homophone-bigram`：從政府新聞、立法院公報、PTT、Plurk 與中文維基百科萃取的 bigram rows，只收「在常用讀音上會輸給同音對手」的配對。目前的非商業主力層。
+- `chiaki-tw-pmi-bigram`：同一批語料的詞對 PMI 分數，release 時用來拉高既有 bigram 列，並補上最常見的 40 萬列；人工審查的 overlay 列不受影響。
 - `chiaki-tw-homophone-bigram-clean`：以政府新聞與立法院公報重新建置、採 ODbL 的獨立 bigram add-on。
 - `chiaki-modern-overlay`：專案自有 unigram 補充、精準覆蓋與 bigram 修正；其中保留原 `chiaki-synthetic-overlay` 的 provenance tags。
 - `openformosa-common-voice-25-zh-tw`：從 Common Voice 句料挑選的 bigram rows。
@@ -174,7 +175,7 @@ Release builder 的整合流程是具有確定性的：
 8. 由 OpenCC `t2tw` 產生同 qstring variant 權重上限，並套用 Rime 單字同音 rerank。
 9. 匯入 `chiaki-modern-overlay/explicit.tsv`，處理專案自有且需要指定 qstring 或排序的精準修正；它覆蓋所有一般 unigram 來源與前述校正。
 10. 套用 `chiaki-fragment-denylist`，把偷字的非詞彙碎片壓到安全界；這個安全上限優先於 explicit overlay。
-11. 依序匯入 bigram 來源：`openformosa-common-voice-25-zh-tw`、`chiaki-tw-homophone-bigram`、`chiaki-web-overlay`、`chiaki-modern-overlay`。後匯入者覆蓋前者的重疊 rows，因此人工審查過的 web overlay 與人工修正 overlay 位於語料統計來源之上。
+11. 依序匯入 bigram 來源：`openformosa-common-voice-25-zh-tw`、`chiaki-tw-homophone-bigram`、`chiaki-tw-pmi-bigram`、`chiaki-web-overlay`、`chiaki-modern-overlay`。後匯入者覆蓋前者的重疊 rows，因此人工審查過的 web overlay 與人工修正 overlay 位於語料統計來源之上；`chiaki-tw-pmi-bigram` 另外會把同一前文下的分數壓在人工列之下。
 12. 補入 runtime compatibility data：BPMF 標點、ChiaKey supplemental symbol list、canned messages、Mozc 顏文字、module CIN tables。
 13. 套用 `chiaki-unigram-exclusions`，移除經人工確認的精確錯誤讀音配對與其相關 bigram。
 14. 從最終 `unigrams` 派生 `associated_phrases`，供聯想詞提示使用。
@@ -198,7 +199,7 @@ Rust release tooling 與 repository scripts 使用 MIT License；見 [LICENSE](L
 
 歡迎學術研究與個人非營利專案自由使用，使用時請標示原作者姓名。
 
-商業用途須依各 source 的專屬授權判定。`chiaki-tw-homophone-bigram` 不提供商業例外；需要可商業使用的同音消歧資料時，請使用 `chiaki-tw-homophone-bigram-clean` 的 ODbL add-on。
+商業用途須依各 source 的專屬授權判定。`chiaki-tw-homophone-bigram` 與 `chiaki-tw-pmi-bigram` 不提供商業例外；需要可商業使用的同音消歧資料時，請使用 `chiaki-tw-homophone-bigram-clean` 的 ODbL add-on。
 
 ## 後續工作
 
