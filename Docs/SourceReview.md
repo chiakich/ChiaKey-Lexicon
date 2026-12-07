@@ -378,6 +378,17 @@ sources/openformosa-common-voice-25-zh-tw/source-inventory.sha256
 
 這個來源只散布詞對、輸入碼與統計強度，不散布任何上游文本或中間語料。完整來源記錄與建置方法見 `sources/chiaki-tw-homophone-bigram/`。
 
+### chiaki-tw-pmi-bigram
+
+- 名稱：台灣詞對 PMI bigram 分數
+- 本地來源：`sources/chiaki-tw-pmi-bigram/pmi.tsv`
+- 來源材料：與 `chiaki-tw-homophone-bigram` 相同
+- 授權：CC BY-NC 4.0
+- 署名：Chiaki.C；並保留來源目錄 `LICENSE` 所列的上游來源資訊
+- 再散布決策：納入公開 release，限非商業用途；不提供商業例外
+
+這個來源只散布詞對與統計強度（PMI），不散布讀音、詞對計數、上游文本或中間語料。release 時的用法見 `sources/chiaki-tw-pmi-bigram/README.md`。
+
 ### chiaki-tw-homophone-bigram-clean
 
 - 名稱：台灣同音消歧 clean bigram add-on

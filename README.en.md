@@ -146,6 +146,7 @@ Goal: maintain lexicon data within this project.
 - `chiaki-symbols-overlay`: missing `_punctuation_list` symbols and runtime punctuation candidates.
 - `chiaki-web-overlay`: unigram and bigram supplements for web usage.
 - `chiaki-tw-homophone-bigram`: bigram rows extracted from government news, Legislative Yuan gazettes, PTT, Plurk, and Traditional Chinese Wikipedia. It keeps only pairs that lose to a homophone at their usual reading; this is the primary non-commercial bigram layer.
+- `chiaki-tw-pmi-bigram`: word-pair PMI scores from the same corpus. At release time they raise existing bigram rows and add the 400,000 most common new rows; manually reviewed overlay rows are left untouched.
 - `chiaki-tw-homophone-bigram-clean`: a standalone ODbL bigram add-on rebuilt from government news and Legislative Yuan gazettes.
 - `chiaki-modern-overlay`: project-owned unigram supplements, exact overrides, and bigram corrections; it retains provenance tags from the former `chiaki-synthetic-overlay`.
 - `openformosa-common-voice-25-zh-tw`: selected bigram rows from Common Voice sentences.
@@ -173,7 +174,7 @@ The release builder has a deterministic integration process:
 8. Generate same-qstring variant weight caps from OpenCC `t2tw`, then apply Rime single-character homophone reranking.
 9. Import `chiaki-modern-overlay/explicit.tsv` for project-owned, exact corrections that require a specific qstring or order. It overrides all general unigram sources and the preceding policies.
 10. Apply `chiaki-fragment-denylist` last to cap non-lexical fragments that steal characters. This safety cap takes precedence over explicit overlays.
-11. Import bigram sources in order: `openformosa-common-voice-25-zh-tw`, `chiaki-tw-homophone-bigram`, `chiaki-web-overlay`, and `chiaki-modern-overlay`. Later imports override overlapping rows, so the manually reviewed web overlay and manual corrections sit above corpus-statistics sources.
+11. Import bigram sources in order: `openformosa-common-voice-25-zh-tw`, `chiaki-tw-homophone-bigram`, `chiaki-tw-pmi-bigram`, `chiaki-web-overlay`, and `chiaki-modern-overlay`. Later imports override overlapping rows, so the manually reviewed web overlay and manual corrections sit above corpus-statistics sources; `chiaki-tw-pmi-bigram` also keeps its scores below any manual row under the same previous word.
 12. Add runtime compatibility data: BPMF punctuation, the ChiaKey supplemental symbol list, canned messages, Mozc emoticons, and module CIN tables.
 13. Derive `associated_phrases` from final `unigrams` for phrase suggestions.
 14. Run runtime-required validations and write normalized TSV, release metadata, manifests, and checksums.
@@ -196,7 +197,7 @@ Project-authored experimental `chiaki` lexicons and lists use CC BY-NC 4.0 by de
 
 Academic research and personal non-commercial projects are welcome to use them with attribution to the original author.
 
-Commercial use depends on the source-specific license. `chiaki-tw-homophone-bigram` provides no commercial exception; for commercially usable homophone-disambiguation data, use the ODbL `chiaki-tw-homophone-bigram-clean` add-on.
+Commercial use depends on the source-specific license. `chiaki-tw-homophone-bigram` and `chiaki-tw-pmi-bigram` provide no commercial exception; for commercially usable homophone-disambiguation data, use the ODbL `chiaki-tw-homophone-bigram-clean` add-on.
 
 ## Future Work
 
