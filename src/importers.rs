@@ -2,6 +2,7 @@ use crate::config::{
     Config, CHIAKEY_AUTO_HOTWORDS_SOURCE_ID, CHIAKI_WEB_OVERLAY_SOURCE_ID,
     GENERATED_CHARACTER_EVIDENCE_SOURCE_ID, LIBCHEWING_SOURCE_ID, OPENCC_VARIANT_SOURCE_ID,
     OVERLAY_SOURCE_ID, PERSON_PRONOUN_VARIANT_SOURCE_ID, RIME_ESSAY_SOURCE_ID,
+    VARIANT_PREFERENCE_SOURCE_ID,
 };
 use crate::opencc;
 use crate::phonetics::{phrase_candidate, qstring_for_bpmf_sequence};
@@ -1382,6 +1383,49 @@ pub fn generate_person_pronoun_variant_demotions(
     )
 }
 
+pub fn parse_variant_preferences(path: &Path) -> Result<HashMap<String, String>> {
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let mut preferred_by_variant = HashMap::new();
+    for (line_number, line) in content.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts = line.split('\t').collect::<Vec<_>>();
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || parts[0] == parts[1] {
+            bail!(
+                "{}:{}: expected preferred<TAB>variant",
+                path.display(),
+                line_number + 1
+            );
+        }
+        if preferred_by_variant
+            .insert(parts[1].to_string(), parts[0].to_string())
+            .is_some()
+        {
+            bail!(
+                "{}:{}: duplicate variant {}",
+                path.display(),
+                line_number + 1,
+                parts[1]
+            );
+        }
+    }
+    Ok(preferred_by_variant)
+}
+
+pub fn generate_variant_preference_demotions(
+    unigram_rows: &[(String, String, f64)],
+    preferred_by_variant: &HashMap<String, String>,
+) -> (Vec<SourceRecord>, usize, usize) {
+    generate_counterpart_demotions(
+        unigram_rows,
+        |phrase| preferred_by_variant.get(phrase).cloned(),
+        VARIANT_PREFERENCE_SOURCE_ID,
+        "variant-preference-counterpart",
+    )
+}
+
 // Caps each phrase below its counterpart at the same qstring, using final weights.
 fn generate_counterpart_demotions(
     unigram_rows: &[(String, String, f64)],
@@ -1854,10 +1898,11 @@ fn round6(value: f64) -> f64 {
 mod tests {
     use super::{
         calibrate_bigram_boost, generate_person_pronoun_variant_demotions,
-        joined_phrase_records_from_bigrams, libchewing_weight, parse_bigram_overlay,
-        parse_conversion_rules, parse_explicit_overlay, parse_fragment_demotions,
-        parse_reading_supplements, parse_rime_essay, parse_rime_existing_phrase_reranks,
-        parse_rime_overlap_reranks, parse_single_char_homophone_reranks, parse_variant_demotions,
+        generate_variant_preference_demotions, joined_phrase_records_from_bigrams,
+        libchewing_weight, parse_bigram_overlay, parse_conversion_rules, parse_explicit_overlay,
+        parse_fragment_demotions, parse_reading_supplements, parse_rime_essay,
+        parse_rime_existing_phrase_reranks, parse_rime_overlap_reranks,
+        parse_single_char_homophone_reranks, parse_variant_demotions, parse_variant_preferences,
         person_pronoun_counterpart, phrase_evidence_character_records, phrase_split_rerank_records,
         post_supplement_phrase_evidence_character_records, qstring_for_bpmf_sequence,
         reading_supplement_records, rime_split_rerank_weight, round6, RimeNormalization,
@@ -3111,6 +3156,40 @@ mod tests {
         assert!(by_phrase["想妳"]
             .tags
             .contains("person-pronoun-counterpart"));
+    }
+
+    #[test]
+    fn caps_variant_below_its_preferred_form_at_the_same_reading() {
+        let rows = vec![
+            ("89cf".to_string(), "週到".to_string(), -1.319),
+            ("89cf".to_string(), "周到".to_string(), -1.372),
+            ("KPFW".to_string(), "碼錶".to_string(), -0.5),
+            ("KPFW".to_string(), "碼表".to_string(), -1.51194),
+        ];
+        let preferred = HashMap::from([
+            ("週到".to_string(), "周到".to_string()),
+            ("碼表".to_string(), "碼錶".to_string()),
+        ]);
+
+        let (records, _seen, skipped) = generate_variant_preference_demotions(&rows, &preferred);
+
+        assert_eq!(skipped, 1);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].phrase, "週到");
+        assert_eq!(records[0].weight, -1.382);
+    }
+
+    #[test]
+    fn rejects_duplicate_or_malformed_variant_preferences() {
+        let ok = temp_file("variant-ok", "# preferred\tvariant\n下週\t下周\n");
+        assert_eq!(parse_variant_preferences(&ok).unwrap()["下周"], "下週");
+        let duplicate = temp_file("variant-dup", "下週\t下周\n下礼\t下周\n");
+        assert!(parse_variant_preferences(&duplicate).is_err());
+        let malformed = temp_file("variant-bad", "下週\n");
+        assert!(parse_variant_preferences(&malformed).is_err());
+        for path in [ok, duplicate, malformed] {
+            let _ = fs::remove_file(path);
+        }
     }
 
     #[test]

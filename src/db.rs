@@ -594,6 +594,77 @@ pub fn delete_bigram_tokens_at_reading(
     })
 }
 
+pub fn fold_variant_bigrams(
+    conn: &mut Connection,
+    preferred_by_variant: &HashMap<String, String>,
+    source_path: &str,
+    kind: &str,
+    source_sha256: &str,
+) -> Result<ImportResult> {
+    let tx = conn.transaction()?;
+    let seen: i64 = tx.query_row("SELECT COUNT(*) FROM bigrams", [], |row| row.get(0))?;
+    // Only fold where both forms share the reading, so qstring stays valid.
+    let mut shared_readings: Vec<(String, String, String)> = Vec::new();
+    {
+        let mut readings = tx.prepare(
+            "SELECT DISTINCT v.qstring FROM unigrams v JOIN unigrams p ON p.qstring = v.qstring
+             WHERE v.current = ?1 AND p.current = ?2",
+        )?;
+        let mut variants = preferred_by_variant.iter().collect::<Vec<_>>();
+        variants.sort();
+        for (variant, preferred) in variants {
+            for qstring in
+                readings.query_map(params![variant, preferred], |row| row.get::<_, String>(0))?
+            {
+                shared_readings.push((qstring?, variant.clone(), preferred.clone()));
+            }
+        }
+    }
+    let mut folded = 0;
+    {
+        let mut move_current = tx.prepare(
+            "UPDATE bigrams SET current = ?3
+             WHERE current = ?2 AND substr(qstring, -length(?1)-1) = ' ' || ?1",
+        )?;
+        let mut move_previous = tx.prepare(
+            "UPDATE bigrams SET previous = ?3
+             WHERE previous = ?2 AND substr(qstring, 1, length(?1)+1) = ?1 || ' '",
+        )?;
+        let mut dedupe = tx.prepare(
+            "DELETE FROM bigrams
+             WHERE (current = ?1 OR previous = ?1) AND EXISTS (
+                 SELECT 1 FROM bigrams other
+                 WHERE other.qstring = bigrams.qstring
+                   AND other.previous = bigrams.previous
+                   AND other.current = bigrams.current
+                   AND (other.probability > bigrams.probability
+                        OR (other.probability = bigrams.probability
+                            AND other.rowid < bigrams.rowid)))",
+        )?;
+        for (qstring, variant, preferred) in &shared_readings {
+            folded += move_current.execute(params![qstring, variant, preferred])?;
+            folded += move_previous.execute(params![qstring, variant, preferred])?;
+            dedupe.execute(params![preferred])?;
+        }
+    }
+    tx.execute(
+        "DELETE FROM chiaki_db_sources WHERE source = ?1",
+        params![source_path],
+    )?;
+    tx.execute(
+        "INSERT INTO chiaki_db_sources VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![source_path, kind, source_sha256, seen, folded as i64, 0],
+    )?;
+    tx.commit()?;
+    Ok(ImportResult {
+        source_path: source_path.to_string(),
+        seen: seen as usize,
+        added: folded,
+        skipped: 0,
+        records: Vec::new(),
+    })
+}
+
 pub fn apply_bigram_records(
     conn: &mut Connection,
     records: &[BigramRecord],
@@ -1130,8 +1201,9 @@ pub fn load_primary_character_readings(conn: &Connection) -> Result<HashMap<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{delete_bigram_tokens_at_reading, delete_bigrams_containing};
+    use super::{delete_bigram_tokens_at_reading, delete_bigrams_containing, fold_variant_bigrams};
     use rusqlite::{params, Connection};
+    use std::collections::HashMap;
 
     fn conn_with(unigrams: &[(&str, &str)], bigrams: &[(&str, &str, &str, f64)]) -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -1169,6 +1241,33 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    #[test]
+    fn folds_variant_bigrams_onto_preferred_form_keeping_the_best_score() {
+        let mut conn = conn_with(
+            &[("L`89", "下週"), ("L`89", "下周"), ("FW", "表")],
+            &[
+                ("ab L`89", "預計", "下周", -0.05),
+                ("ab L`89", "預計", "下週", -0.5),
+                ("L`89 cd", "下周", "會", -0.3),
+                // Different reading than the shared one: left alone.
+                ("ab xx", "預計", "下周", -0.2),
+            ],
+        );
+        let preferred = HashMap::from([("下周".to_string(), "下週".to_string())]);
+
+        let result = fold_variant_bigrams(&mut conn, &preferred, "test", "fold", "sha").unwrap();
+
+        assert_eq!(result.added, 2);
+        assert_eq!(
+            bigram_rows(&conn),
+            vec![
+                ("L`89 cd".into(), "下週".into(), "會".into(), -0.3),
+                ("ab L`89".into(), "預計".into(), "下週".into(), -0.05),
+                ("ab xx".into(), "預計".into(), "下周".into(), -0.2),
+            ]
+        );
     }
 
     #[test]

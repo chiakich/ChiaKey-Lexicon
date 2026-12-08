@@ -158,6 +158,15 @@ pub fn run() -> Result<()> {
         &mut source_keys,
         &mut import_results,
     )?;
+    let preferred_by_variant =
+        importers::parse_variant_preferences(&paths.overlay_variant_preferences)?;
+    import_variant_preference_policy(
+        &mut conn,
+        &paths,
+        &preferred_by_variant,
+        &mut source_keys,
+        &mut import_results,
+    )?;
     import_openformosa_common_voice_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     // tw-ly-transcript bigrams are retired: after removing its 65 nq-bound 得/部份
     // rows the layer still adds nothing over chiaki-tw-homophone-bigram (+0.07% on
@@ -176,6 +185,14 @@ pub fn run() -> Result<()> {
     // After every bigram layer, overlays included: no context may pick 她/妳/它.
     drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
     drop_de_tone_policy_bigrams(&mut conn, &mut import_results)?;
+    // Corpus rows favour 下周/碼表; fold their context onto the preferred form.
+    import_results.push(db::fold_variant_bigrams(
+        &mut conn,
+        &preferred_by_variant,
+        &repo_relative(&cfg.root, &paths.overlay_variant_preferences)?,
+        "variant-preference-bigram-fold",
+        &sha256_file(&paths.overlay_variant_preferences)?,
+    )?);
     import_punctuations(
         &mut conn,
         &cfg,
@@ -266,6 +283,7 @@ fn verify_inputs(
         paths.overlay_explicit.clone(),
         paths.overlay_bigrams.clone(),
         paths.overlay_reading_supplements.clone(),
+        paths.overlay_variant_preferences.clone(),
         paths.chiaki_web_overlay_unigrams.clone(),
         paths.chiaki_web_overlay_bigrams.clone(),
         paths.chiakey_auto_hotwords_phrases.clone(),
@@ -845,6 +863,30 @@ fn import_person_pronoun_variant_policy(
         source_path,
         "person-pronoun-variant-demotion",
         &source_sha256,
+        seen,
+        skipped,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
+fn import_variant_preference_policy(
+    conn: &mut Connection,
+    paths: &ReleasePaths,
+    preferred_by_variant: &HashMap<String, String>,
+    source_keys: &mut HashMap<(String, String), SourceRecord>,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let rows = db::load_unigram_rows(conn)?;
+    let (records, seen, skipped) =
+        importers::generate_variant_preference_demotions(&rows, preferred_by_variant);
+    let result = db::apply_qstring_variant_demotions(
+        conn,
+        &records,
+        "generated/variant-preference-demotions",
+        "variant-preference-demotion",
+        &sha256_file(&paths.overlay_variant_preferences)?,
         seen,
         skipped,
     )?;
