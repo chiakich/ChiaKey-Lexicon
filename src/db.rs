@@ -556,6 +556,44 @@ pub fn delete_bigrams_containing(
     })
 }
 
+pub fn delete_bigram_tokens_at_reading(
+    conn: &mut Connection,
+    tokens: &[(String, String)],
+    source_path: &str,
+    kind: &str,
+    source_sha256: &str,
+) -> Result<ImportResult> {
+    let tx = conn.transaction()?;
+    let seen: i64 = tx.query_row("SELECT COUNT(*) FROM bigrams", [], |row| row.get(0))?;
+    let mut removed = 0;
+    {
+        let mut delete = tx.prepare(
+            "DELETE FROM bigrams
+             WHERE (current = ?2 AND substr(qstring, -length(?1)-1) = ' ' || ?1)
+                OR (previous = ?2 AND substr(qstring, 1, length(?1)+1) = ?1 || ' ')",
+        )?;
+        for (qstring, phrase) in tokens {
+            removed += delete.execute(params![qstring, phrase])?;
+        }
+    }
+    tx.execute(
+        "DELETE FROM chiaki_db_sources WHERE source = ?1",
+        params![source_path],
+    )?;
+    tx.execute(
+        "INSERT INTO chiaki_db_sources VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![source_path, kind, source_sha256, seen, removed as i64, 0],
+    )?;
+    tx.commit()?;
+    Ok(ImportResult {
+        source_path: source_path.to_string(),
+        seen: seen as usize,
+        added: removed,
+        skipped: 0,
+        records: Vec::new(),
+    })
+}
+
 pub fn apply_bigram_records(
     conn: &mut Connection,
     records: &[BigramRecord],
@@ -1092,7 +1130,7 @@ pub fn load_primary_character_readings(conn: &Connection) -> Result<HashMap<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::delete_bigrams_containing;
+    use super::{delete_bigram_tokens_at_reading, delete_bigrams_containing};
     use rusqlite::{params, Connection};
 
     fn conn_with(unigrams: &[(&str, &str)], bigrams: &[(&str, &str, &str, f64)]) -> Connection {
@@ -1131,6 +1169,32 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    #[test]
+    fn drops_de_tone_tokens_only_at_the_policy_reading() {
+        let mut conn = conn_with(
+            &[],
+            &[
+                ("ab nq", "模型", "地", -0.3),
+                ("ab :_", "慢慢", "地", -0.3),
+                ("nq cd", "地", "回答", -0.3),
+                ("ab nq", "模型", "的", -0.3),
+            ],
+        );
+        let tokens = vec![("nq".to_string(), "地".to_string())];
+
+        let result =
+            delete_bigram_tokens_at_reading(&mut conn, &tokens, "test", "drop", "sha").unwrap();
+
+        assert_eq!(result.added, 2);
+        assert_eq!(
+            bigram_rows(&conn),
+            vec![
+                ("ab :_".into(), "慢慢".into(), "地".into(), -0.3),
+                ("ab nq".into(), "模型".into(), "的".into(), -0.3),
+            ]
+        );
     }
 
     #[test]

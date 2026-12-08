@@ -175,6 +175,7 @@ pub fn run() -> Result<()> {
     import_chiaki_modern_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     // After every bigram layer, overlays included: no context may pick 她/妳/它.
     drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
+    drop_de_tone_policy_bigrams(&mut conn, &mut import_results)?;
     import_punctuations(
         &mut conn,
         &cfg,
@@ -866,6 +867,35 @@ fn drop_person_pronoun_variant_bigrams(
         "generated/person-pronoun-variant-bigram-removals",
         "person-pronoun-variant-bigram-removal",
         &sha256_bytes(b"person-pronoun variant bigram removals v1"),
+    )?;
+    import_results.push(result);
+    Ok(())
+}
+
+// de-tone-policy (chiaki-modern-overlay): each reading has one fixed default.
+const DE_TONE_POLICY: [(&str, &str); 3] = [("nq", "的"), ("0C", "得"), (":_", "地")];
+const DE_TONE_CHARACTERS: [&str; 3] = ["的", "地", "得"];
+
+fn drop_de_tone_policy_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    // PMI rows are expanded to every reading, so 地 can reach ㄉㄜ˙ and 的 ㄉㄧˋ.
+    let tokens = DE_TONE_POLICY
+        .iter()
+        .flat_map(|(qstring, default)| {
+            DE_TONE_CHARACTERS
+                .iter()
+                .filter(move |character| *character != default)
+                .map(move |character| (qstring.to_string(), character.to_string()))
+        })
+        .collect::<Vec<_>>();
+    let result = db::delete_bigram_tokens_at_reading(
+        conn,
+        &tokens,
+        "generated/de-tone-policy-bigram-removals",
+        "de-tone-policy-bigram-removal",
+        &sha256_bytes(b"de-tone policy bigram removals v1"),
     )?;
     import_results.push(result);
     Ok(())
