@@ -520,6 +520,42 @@ pub fn apply_pmi_bigrams(
     })
 }
 
+pub fn delete_bigrams_containing(
+    conn: &mut Connection,
+    characters: &[char],
+    source_path: &str,
+    kind: &str,
+    source_sha256: &str,
+) -> Result<ImportResult> {
+    let tx = conn.transaction()?;
+    let seen: i64 = tx.query_row("SELECT COUNT(*) FROM bigrams", [], |row| row.get(0))?;
+    let mut removed = 0;
+    {
+        let mut delete = tx.prepare(
+            "DELETE FROM bigrams WHERE instr(previous, ?1) > 0 OR instr(current, ?1) > 0",
+        )?;
+        for character in characters {
+            removed += delete.execute(params![character.to_string()])?;
+        }
+    }
+    tx.execute(
+        "DELETE FROM chiaki_db_sources WHERE source = ?1",
+        params![source_path],
+    )?;
+    tx.execute(
+        "INSERT INTO chiaki_db_sources VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![source_path, kind, source_sha256, seen, removed as i64, 0],
+    )?;
+    tx.commit()?;
+    Ok(ImportResult {
+        source_path: source_path.to_string(),
+        seen: seen as usize,
+        added: removed,
+        skipped: 0,
+        records: Vec::new(),
+    })
+}
+
 pub fn apply_bigram_records(
     conn: &mut Connection,
     records: &[BigramRecord],
@@ -1052,4 +1088,69 @@ pub fn load_primary_character_readings(conn: &Connection) -> Result<HashMap<Stri
         }
     }
     Ok(readings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_bigrams_containing;
+    use rusqlite::{params, Connection};
+
+    fn conn_with(unigrams: &[(&str, &str)], bigrams: &[(&str, &str, &str, f64)]) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE unigrams (qstring TEXT, current TEXT, probability REAL, backoff REAL);
+             CREATE TABLE bigrams (qstring TEXT, previous TEXT, current TEXT, probability REAL);
+             CREATE TABLE chiaki_db_sources (source TEXT, kind TEXT, sha256 TEXT, seen INTEGER, added INTEGER, skipped INTEGER);",
+        )
+        .unwrap();
+        for (code, phrase) in unigrams {
+            conn.execute(
+                "INSERT INTO unigrams VALUES(?1, ?2, -1, 0)",
+                params![code, phrase],
+            )
+            .unwrap();
+        }
+        for (code, previous, current, probability) in bigrams {
+            conn.execute(
+                "INSERT INTO bigrams VALUES(?1, ?2, ?3, ?4)",
+                params![code, previous, current, probability],
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    fn bigram_rows(conn: &Connection) -> Vec<(String, String, String, f64)> {
+        let mut statement = conn
+            .prepare("SELECT qstring, previous, current, probability FROM bigrams ORDER BY 1, 2, 3")
+            .unwrap();
+        statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn drops_bigrams_containing_pronoun_variants_on_either_side() {
+        let mut conn = conn_with(
+            &[],
+            &[
+                ("a b", "妳", "以為", -0.05),
+                ("a b", "發現", "她們", -0.3),
+                ("a b", "你", "以為", -0.3),
+            ],
+        );
+
+        let result =
+            delete_bigrams_containing(&mut conn, &['她', '妳'], "test", "drop", "sha").unwrap();
+
+        assert_eq!(result.added, 2);
+        assert_eq!(
+            bigram_rows(&conn),
+            vec![("a b".into(), "你".into(), "以為".into(), -0.3)]
+        );
+    }
 }

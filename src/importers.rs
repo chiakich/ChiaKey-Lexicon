@@ -1,7 +1,7 @@
 use crate::config::{
     Config, CHIAKEY_AUTO_HOTWORDS_SOURCE_ID, CHIAKI_WEB_OVERLAY_SOURCE_ID,
-    GENERATED_CHARACTER_EVIDENCE_SOURCE_ID, LIBCHEWING_SOURCE_ID, NI_GENDER_VARIANT_SOURCE_ID,
-    OPENCC_VARIANT_SOURCE_ID, OVERLAY_SOURCE_ID, RIME_ESSAY_SOURCE_ID,
+    GENERATED_CHARACTER_EVIDENCE_SOURCE_ID, LIBCHEWING_SOURCE_ID, OPENCC_VARIANT_SOURCE_ID,
+    OVERLAY_SOURCE_ID, PERSON_PRONOUN_VARIANT_SOURCE_ID, RIME_ESSAY_SOURCE_ID,
 };
 use crate::opencc;
 use crate::phonetics::{phrase_candidate, qstring_for_bpmf_sequence};
@@ -53,7 +53,16 @@ const SINGLE_CHAR_HOMOPHONE_RERANK_PHRASE_EVIDENCE_MIN_RATIO: f64 = 2.0;
 const SINGLE_CHAR_HOMOPHONE_RERANK_PHRASE_EVIDENCE_MIN_SUPPORT: usize = 3;
 const SINGLE_CHAR_HOMOPHONE_RERANK_PHRASE_EVIDENCE_MIN_WEIGHT: f64 = -1.35;
 const OPENCC_VARIANT_DEMOTION_MARGIN: f64 = 0.01;
-const NI_GENDER_VARIANT_DEMOTION_MARGIN: f64 = 0.01;
+const COUNTERPART_DEMOTION_MARGIN: f64 = 0.01;
+// Project policy: pronouns default to the 人-radical form.
+pub const PERSON_PRONOUN_VARIANTS: [(char, char); 6] = [
+    ('她', '他'),
+    ('它', '他'),
+    ('牠', '他'),
+    ('祂', '他'),
+    ('妳', '你'),
+    ('祢', '你'),
+];
 // A reading-supplements alternate reading whose qstring is already occupied
 // by a different, already-established phrase must stay strictly below that
 // phrase's weight — it should be reachable by cycling, never win by default.
@@ -1342,14 +1351,43 @@ pub fn generate_opencc_variant_demotions(
     Ok((records, best_weight_by_key.len(), skipped))
 }
 
-// 妳 isn't an opencc t2tw orthography variant of 你 (opencc leaves it
-// untouched), so generate_opencc_variant_demotions never catches it. Without
-// this, later per-phrase overlays/denylist edits that only ever target the
-// 你-form (e.g. fragment-demotions) can leave a 妳-phrase outranking its own
-// 你-counterpart. Run this last among unigram-weight imports so it always
-// caps against each counterpart's final weight.
-pub fn generate_ni_gender_variant_demotions(
+pub fn person_pronoun_counterpart(phrase: &str) -> Option<String> {
+    let mut changed = false;
+    let counterpart = phrase
+        .chars()
+        .map(
+            |c| match PERSON_PRONOUN_VARIANTS.iter().find(|(v, _)| *v == c) {
+                Some((_, base)) => {
+                    changed = true;
+                    *base
+                }
+                None => c,
+            },
+        )
+        .collect::<String>();
+    changed.then_some(counterpart)
+}
+
+// OpenCC t2tw leaves 她/它/妳 and friends untouched, so the variant demotions
+// never catch them. Run this last among unigram-weight imports so it always
+// caps against each 人-radical counterpart's final weight.
+pub fn generate_person_pronoun_variant_demotions(
     unigram_rows: &[(String, String, f64)],
+) -> (Vec<SourceRecord>, usize, usize) {
+    generate_counterpart_demotions(
+        unigram_rows,
+        person_pronoun_counterpart,
+        PERSON_PRONOUN_VARIANT_SOURCE_ID,
+        "person-pronoun-counterpart",
+    )
+}
+
+// Caps each phrase below its counterpart at the same qstring, using final weights.
+fn generate_counterpart_demotions(
+    unigram_rows: &[(String, String, f64)],
+    counterpart_of: impl Fn(&str) -> Option<String>,
+    source_id: &'static str,
+    tag: &str,
 ) -> (Vec<SourceRecord>, usize, usize) {
     let mut best_weight_by_key: HashMap<(String, String), f64> = HashMap::new();
     for (qstring, phrase, weight) in unigram_rows {
@@ -1362,17 +1400,16 @@ pub fn generate_ni_gender_variant_demotions(
     let mut records_by_key: HashMap<(String, String), SourceRecord> = HashMap::new();
     let mut skipped = 0;
     for ((qstring, phrase), weight) in &best_weight_by_key {
-        if !phrase.contains('妳') {
+        let Some(counterpart) = counterpart_of(phrase) else {
             continue;
-        }
-        let counterpart = phrase.replace('妳', "你");
+        };
         let Some(counterpart_weight) =
             best_weight_by_key.get(&(qstring.clone(), counterpart.clone()))
         else {
             skipped += 1;
             continue;
         };
-        let max_weight = round6(counterpart_weight - NI_GENDER_VARIANT_DEMOTION_MARGIN);
+        let max_weight = round6(counterpart_weight - COUNTERPART_DEMOTION_MARGIN);
         if *weight <= max_weight {
             skipped += 1;
             continue;
@@ -1383,10 +1420,8 @@ pub fn generate_ni_gender_variant_demotions(
                 qstring: qstring.clone(),
                 phrase: phrase.clone(),
                 weight: max_weight,
-                source_id: NI_GENDER_VARIANT_SOURCE_ID,
-                tags: format!(
-                    "unigram,{NI_GENDER_VARIANT_SOURCE_ID},ni-gender-counterpart,{counterpart}"
-                ),
+                source_id,
+                tags: format!("unigram,{source_id},{tag},{counterpart}"),
             },
         );
     }
@@ -1818,12 +1853,12 @@ fn round6(value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        calibrate_bigram_boost, generate_ni_gender_variant_demotions,
+        calibrate_bigram_boost, generate_person_pronoun_variant_demotions,
         joined_phrase_records_from_bigrams, libchewing_weight, parse_bigram_overlay,
         parse_conversion_rules, parse_explicit_overlay, parse_fragment_demotions,
         parse_reading_supplements, parse_rime_essay, parse_rime_existing_phrase_reranks,
         parse_rime_overlap_reranks, parse_single_char_homophone_reranks, parse_variant_demotions,
-        phrase_evidence_character_records, phrase_split_rerank_records,
+        person_pronoun_counterpart, phrase_evidence_character_records, phrase_split_rerank_records,
         post_supplement_phrase_evidence_character_records, qstring_for_bpmf_sequence,
         reading_supplement_records, rime_split_rerank_weight, round6, RimeNormalization,
         LIBCHEWING_PHRASE_SEGMENT_BONUS, LIBCHEWING_PHRASE_SEGMENT_BONUS_THRESHOLD,
@@ -3050,37 +3085,56 @@ mod tests {
     }
 
     #[test]
-    fn caps_ni_gender_variant_below_its_counterpart_final_weight() {
+    fn caps_person_pronoun_variant_below_its_counterpart_final_weight() {
         let rows = vec![
             ("w[\\O".to_string(), "想你".to_string(), -1.632809),
             ("w[\\O".to_string(), "想妳".to_string(), -1.063396),
             ("gcgc\\O".to_string(), "謝謝你".to_string(), -0.955768),
             ("gcgc\\O".to_string(), "謝謝妳".to_string(), -0.655768),
+            ("?1".to_string(), "他".to_string(), -0.663292),
+            ("?1".to_string(), "她".to_string(), -0.663294),
             // No 你-counterpart present: must be skipped, not demoted.
             ("abcd".to_string(), "某妳".to_string(), -1.0),
         ];
 
-        let (records, _seen, skipped) = generate_ni_gender_variant_demotions(&rows);
+        let (records, _seen, skipped) = generate_person_pronoun_variant_demotions(&rows);
 
         assert_eq!(skipped, 1);
-        assert_eq!(records.len(), 2);
+        assert_eq!(records.len(), 3);
         let by_phrase: HashMap<_, _> = records
             .iter()
             .map(|record| (record.phrase.clone(), record))
             .collect();
         assert_eq!(by_phrase["想妳"].weight, -1.642809);
         assert_eq!(by_phrase["謝謝妳"].weight, -0.965768);
-        assert!(by_phrase["想妳"].tags.contains("ni-gender-counterpart"));
+        assert_eq!(by_phrase["她"].weight, -0.673292);
+        assert!(by_phrase["想妳"]
+            .tags
+            .contains("person-pronoun-counterpart"));
     }
 
     #[test]
-    fn skips_ni_gender_variant_already_below_counterpart() {
+    fn maps_pronoun_variants_to_person_radical() {
+        assert_eq!(person_pronoun_counterpart("她們").as_deref(), Some("他們"));
+        assert_eq!(person_pronoun_counterpart("其它").as_deref(), Some("其他"));
+        assert_eq!(person_pronoun_counterpart("牠").as_deref(), Some("他"));
+        assert_eq!(person_pronoun_counterpart("祂").as_deref(), Some("他"));
+        assert_eq!(
+            person_pronoun_counterpart("謝謝妳").as_deref(),
+            Some("謝謝你")
+        );
+        assert_eq!(person_pronoun_counterpart("祢的").as_deref(), Some("你的"));
+        assert_eq!(person_pronoun_counterpart("他們"), None);
+    }
+
+    #[test]
+    fn skips_person_pronoun_variant_already_below_counterpart() {
         let rows = vec![
             ("w[\\O".to_string(), "想你".to_string(), -1.632809),
             ("w[\\O".to_string(), "想妳".to_string(), -5.0),
         ];
 
-        let (records, _seen, skipped) = generate_ni_gender_variant_demotions(&rows);
+        let (records, _seen, skipped) = generate_person_pronoun_variant_demotions(&rows);
 
         assert_eq!(records.len(), 0);
         assert_eq!(skipped, 1);

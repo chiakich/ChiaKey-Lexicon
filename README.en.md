@@ -157,6 +157,7 @@ Goal: maintain lexicon data within this project.
 Goal: translate external evidence into the expected default Traditional Chinese (zh-TW) output and suppress known segmentation risks.
 
 - `chiaki-rime-conversion-policy`: post-OpenCC `t2tw` exceptions for project preferences that `t2tw` cannot decide safely, such as `里` in place names and `里肌` in food terms.
+- Person-radical pronoun policy: pronouns default to the 人-radical form. Phrases with `她`, `它`, `牠` or `祂` are capped below their `他` counterpart, and phrases with `妳` or `祢` below their `你` counterpart. Every bigram row containing these characters is removed from all bigram layers, manual overlays included. The other forms stay selectable as candidates.
 - `chiaki-fragment-denylist`: sentence-fragment weight caps that reduce bad segmentation caused by character stealing; it is applied after explicit overlays and takes precedence over normal candidate-order adjustments.
 
 ## Integration Flow
@@ -173,8 +174,8 @@ The release builder has a deterministic integration process:
 7. Import `chiaki-web-overlay/unigrams.tsv`, `chiaki-modern-overlay/unigrams.tsv`, and auto-hotwords; use phrase evidence to reinforce single-character readings.
 8. Generate same-qstring variant weight caps from OpenCC `t2tw`, then apply Rime single-character homophone reranking.
 9. Import `chiaki-modern-overlay/explicit.tsv` for project-owned, exact corrections that require a specific qstring or order. It overrides all general unigram sources and the preceding policies.
-10. Apply `chiaki-fragment-denylist` last to cap non-lexical fragments that steal characters. This safety cap takes precedence over explicit overlays.
-11. Import bigram sources in order: `openformosa-common-voice-25-zh-tw`, `chiaki-tw-homophone-bigram`, `chiaki-tw-pmi-bigram`, `chiaki-web-overlay`, and `chiaki-modern-overlay`. Later imports override overlapping rows, so the manually reviewed web overlay and manual corrections sit above corpus-statistics sources; `chiaki-tw-pmi-bigram` also keeps its scores below any manual row under the same previous word.
+10. Apply `chiaki-fragment-denylist` last to cap non-lexical fragments that steal characters. This safety cap takes precedence over explicit overlays. The person-radical pronoun caps are applied last.
+11. Import bigram sources in order: `openformosa-common-voice-25-zh-tw`, `chiaki-tw-homophone-bigram`, `chiaki-tw-pmi-bigram`, `chiaki-web-overlay`, and `chiaki-modern-overlay`. Later imports override overlapping rows, so the manually reviewed web overlay and manual corrections sit above corpus-statistics sources; `chiaki-tw-pmi-bigram` also keeps its scores below any manual row under the same previous word. After all of them, rows whose `previous` or `current` contains a non-person-radical pronoun are removed.
 12. Add runtime compatibility data: BPMF punctuation, the ChiaKey supplemental symbol list, canned messages, Mozc emoticons, and module CIN tables.
 13. Derive `associated_phrases` from final `unigrams` for phrase suggestions.
 14. Run runtime-required validations and write normalized TSV, release metadata, manifests, and checksums.

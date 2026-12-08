@@ -149,9 +149,9 @@ pub fn run() -> Result<()> {
         &mut source_keys,
         &mut import_results,
     )?;
-    // Last unigram-weight import: caps every 妳-phrase against its 你-counterpart's
-    // final weight, after fragment-demotions and all other overlays have settled.
-    import_ni_gender_variant_policy(
+    // Last unigram-weight import: caps every 她/它/妳-style phrase against its
+    // 人-radical counterpart's final weight, after all other overlays have settled.
+    import_person_pronoun_variant_policy(
         &mut conn,
         &cfg,
         &paths,
@@ -173,6 +173,8 @@ pub fn run() -> Result<()> {
         &mut import_results,
     )?;
     import_chiaki_modern_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
+    // After every bigram layer, overlays included: no context may pick 她/妳/它.
+    drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
     import_punctuations(
         &mut conn,
         &cfg,
@@ -825,7 +827,7 @@ fn import_opencc_variant_policy(
     Ok(())
 }
 
-fn import_ni_gender_variant_policy(
+fn import_person_pronoun_variant_policy(
     conn: &mut Connection,
     _cfg: &Config,
     _paths: &ReleasePaths,
@@ -833,19 +835,38 @@ fn import_ni_gender_variant_policy(
     import_results: &mut Vec<ImportResult>,
 ) -> Result<()> {
     let rows = db::load_unigram_rows(conn)?;
-    let (records, seen, skipped) = importers::generate_ni_gender_variant_demotions(&rows);
-    let source_path = "generated/ni-gender-variant-demotions";
-    let source_sha256 = sha256_bytes(b"ni-gender qstring variant demotions v1");
+    let (records, seen, skipped) = importers::generate_person_pronoun_variant_demotions(&rows);
+    let source_path = "generated/person-pronoun-variant-demotions";
+    let source_sha256 = sha256_bytes(b"person-pronoun qstring variant demotions v1");
     let result = db::apply_qstring_variant_demotions(
         conn,
         &records,
         source_path,
-        "ni-gender-variant-demotion",
+        "person-pronoun-variant-demotion",
         &source_sha256,
         seen,
         skipped,
     )?;
     remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
+fn drop_person_pronoun_variant_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let variants = importers::PERSON_PRONOUN_VARIANTS
+        .iter()
+        .map(|(variant, _)| *variant)
+        .collect::<Vec<_>>();
+    let result = db::delete_bigrams_containing(
+        conn,
+        &variants,
+        "generated/person-pronoun-variant-bigram-removals",
+        "person-pronoun-variant-bigram-removal",
+        &sha256_bytes(b"person-pronoun variant bigram removals v1"),
+    )?;
     import_results.push(result);
     Ok(())
 }
