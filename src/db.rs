@@ -556,6 +556,17 @@ pub fn delete_bigrams_containing(
     })
 }
 
+pub fn single_characters_at_reading(conn: &Connection, qstring: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT current FROM unigrams WHERE qstring = ?1 AND length(current) = 1
+         ORDER BY current",
+    )?;
+    let characters = statement
+        .query_map(params![qstring], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(characters)
+}
+
 pub fn delete_bigram_tokens_at_reading(
     conn: &mut Connection,
     tokens: &[(String, String)],
@@ -1201,7 +1212,10 @@ pub fn load_primary_character_readings(conn: &Connection) -> Result<HashMap<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{delete_bigram_tokens_at_reading, delete_bigrams_containing, fold_variant_bigrams};
+    use super::{
+        delete_bigram_tokens_at_reading, delete_bigrams_containing, fold_variant_bigrams,
+        single_characters_at_reading,
+    };
     use rusqlite::{params, Connection};
     use std::collections::HashMap;
 
@@ -1314,6 +1328,19 @@ mod tests {
         assert_eq!(
             bigram_rows(&conn),
             vec![("a b".into(), "你".into(), "以為".into(), -0.3)]
+        );
+    }
+
+    #[test]
+    fn lists_only_single_characters_at_a_reading() {
+        let conn = conn_with(
+            &[("0_", "視"), ("0_", "是"), ("0_", "是非"), ("cf", "到")],
+            &[],
+        );
+
+        assert_eq!(
+            single_characters_at_reading(&conn, "0_").unwrap(),
+            vec!["是".to_string(), "視".to_string()]
         );
     }
 }

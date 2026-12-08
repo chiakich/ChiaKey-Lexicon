@@ -197,6 +197,7 @@ pub fn run() -> Result<()> {
     // After every bigram layer, overlays included: no context may pick 她/妳/它.
     drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
     drop_de_tone_policy_bigrams(&mut conn, &mut import_results)?;
+    drop_dominant_single_char_bigrams(&mut conn, &mut import_results)?;
     import_punctuations(
         &mut conn,
         &cfg,
@@ -942,6 +943,33 @@ fn drop_de_tone_policy_bigrams(
         "generated/de-tone-policy-bigram-removals",
         "de-tone-policy-bigram-removal",
         &sha256_bytes(b"de-tone policy bigram removals v1"),
+    )?;
+    import_results.push(result);
+    Ok(())
+}
+
+// Readings whose top character is so common that rare-pair bigrams (視→烤箱,
+// 進士→試) must not swap in a homophone; widening the list cost accuracy.
+const DOMINANT_SINGLE_CHARACTERS: [(&str, &str); 2] = [("0_", "是"), ("cf", "到")];
+
+fn drop_dominant_single_char_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let mut tokens = Vec::new();
+    for (qstring, dominant) in DOMINANT_SINGLE_CHARACTERS {
+        for character in db::single_characters_at_reading(conn, qstring)? {
+            if character != dominant {
+                tokens.push((qstring.to_string(), character));
+            }
+        }
+    }
+    let result = db::delete_bigram_tokens_at_reading(
+        conn,
+        &tokens,
+        "generated/dominant-single-char-bigram-removals",
+        "dominant-single-char-bigram-removal",
+        &sha256_bytes(b"dominant single-char bigram removals v1"),
     )?;
     import_results.push(result);
     Ok(())
