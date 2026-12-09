@@ -51,9 +51,9 @@ preferred<TAB>variant
 release 時只在兩個詞共用同一個讀音（qstring）時套用：
 
 - unigram：在所有 unigram 來源與政策之後，異體詞的權重壓到偏好詞減 0.01 以下。
-- bigram：在所有 bigram 層匯入後，異體詞當 `previous` 或 `current` 的列改寫成偏好詞；改寫後若與既有列重複，保留分數較高的那列。語料常寫異體（新聞用「下周」），改寫可以保留這些前後文，同時不讓它們把異體選出來。
+- bigram：語料 bigram 層匯入後、人工 overlay 匯入前，異體詞當 `previous` 或 `current` 的列改寫成偏好詞；改寫後若與既有列重複，保留分數較高的那列。overlay 之後才匯入，所以碰撞時一律是人工列的值；web 與人工修正的 `bigrams.tsv` 若用了異體詞，release 會報錯中止。語料常寫異體（新聞用「下周」），改寫可以保留這些前後文，同時不讓它們把異體選出來。
 
-同一個異體只能對應一個偏好詞，格式錯誤或重複時 release 會報錯中止。
+同一個異體只能對應一個偏好詞，偏好詞也不能同時是異體；格式錯誤（含欄位前後空白）或重複時 release 會報錯中止。
 
 `reading-supplements.tsv`：
 

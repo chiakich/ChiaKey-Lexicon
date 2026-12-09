@@ -1392,7 +1392,12 @@ pub fn parse_variant_preferences(path: &Path) -> Result<HashMap<String, String>>
             continue;
         }
         let parts = line.split('\t').collect::<Vec<_>>();
-        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || parts[0] == parts[1] {
+        if parts.len() != 2
+            || parts
+                .iter()
+                .any(|part| part.is_empty() || part.trim() != *part)
+            || parts[0] == parts[1]
+        {
             bail!(
                 "{}:{}: expected preferred<TAB>variant",
                 path.display(),
@@ -1411,7 +1416,44 @@ pub fn parse_variant_preferences(path: &Path) -> Result<HashMap<String, String>>
             );
         }
     }
+    // A preferred word that is also a variant makes the cap and fold order-dependent.
+    if let Some(variant) = preferred_by_variant
+        .values()
+        .find(|preferred| preferred_by_variant.contains_key(*preferred))
+    {
+        bail!(
+            "{}: {variant} is listed both as preferred and as a variant",
+            path.display()
+        );
+    }
     Ok(preferred_by_variant)
+}
+
+pub fn reject_variant_bigram_rows(
+    path: &Path,
+    preferred_by_variant: &HashMap<String, String>,
+) -> Result<()> {
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    for (line_number, line) in content.lines().enumerate() {
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some(variant) = line
+            .split('\t')
+            .skip(1)
+            .take(2)
+            .find(|word| preferred_by_variant.contains_key(*word))
+        {
+            bail!(
+                "{}:{}: {variant} is a listed variant; write {} instead",
+                path.display(),
+                line_number + 1,
+                preferred_by_variant[variant]
+            );
+        }
+    }
+    Ok(())
 }
 
 pub fn generate_variant_preference_demotions(
@@ -1905,10 +1947,10 @@ mod tests {
         parse_single_char_homophone_reranks, parse_variant_demotions, parse_variant_preferences,
         person_pronoun_counterpart, phrase_evidence_character_records, phrase_split_rerank_records,
         post_supplement_phrase_evidence_character_records, qstring_for_bpmf_sequence,
-        reading_supplement_records, rime_split_rerank_weight, round6, RimeNormalization,
-        LIBCHEWING_PHRASE_SEGMENT_BONUS, LIBCHEWING_PHRASE_SEGMENT_BONUS_THRESHOLD,
-        RIME_OVERLAP_RERANK_MARGIN, RIME_SPLIT_RERANK_MAX_BOOST,
-        SINGLE_CHAR_HOMOPHONE_RERANK_MARGIN,
+        reading_supplement_records, reject_variant_bigram_rows, rime_split_rerank_weight, round6,
+        RimeNormalization, LIBCHEWING_PHRASE_SEGMENT_BONUS,
+        LIBCHEWING_PHRASE_SEGMENT_BONUS_THRESHOLD, RIME_OVERLAP_RERANK_MARGIN,
+        RIME_SPLIT_RERANK_MAX_BOOST, SINGLE_CHAR_HOMOPHONE_RERANK_MARGIN,
     };
     use super::{plan_pmi_bigrams, PmiPair, BIGRAM_PROB_CEILING};
     use crate::config::{Config, CHIAKI_WEB_OVERLAY_SOURCE_ID};
@@ -3187,7 +3229,16 @@ mod tests {
         assert!(parse_variant_preferences(&duplicate).is_err());
         let malformed = temp_file("variant-bad", "下週\n");
         assert!(parse_variant_preferences(&malformed).is_err());
-        for path in [ok, duplicate, malformed] {
+        let padded = temp_file("variant-pad", "下週 \t下周\n");
+        assert!(parse_variant_preferences(&padded).is_err());
+        let chained = temp_file("variant-chain", "週到\t周到\n周到\t週到\n");
+        assert!(parse_variant_preferences(&chained).is_err());
+        let preferred = HashMap::from([("下周".to_string(), "下週".to_string())]);
+        let overlay = temp_file("variant-overlay", "L` 89\t下\t下周\t-0.75\n");
+        assert!(reject_variant_bigram_rows(&overlay, &preferred).is_err());
+        let clean = temp_file("variant-overlay-ok", "L` 89\t下\t下週\t-0.75\n");
+        assert!(reject_variant_bigram_rows(&clean, &preferred).is_ok());
+        for path in [ok, duplicate, malformed, padded, chained, overlay, clean] {
             let _ = fs::remove_file(path);
         }
     }

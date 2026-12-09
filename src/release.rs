@@ -174,6 +174,18 @@ pub fn run() -> Result<()> {
     // research notes are kept for provenance.
     import_chiaki_tw_homophone_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     import_chiaki_tw_pmi_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
+    // Corpus rows favour 下周/碼表; fold them before the overlays so a manual row
+    // always wins a collision, and keep the overlays free of variants themselves.
+    import_results.push(db::fold_variant_bigrams(
+        &mut conn,
+        &preferred_by_variant,
+        &repo_relative(&cfg.root, &paths.overlay_variant_preferences)?,
+        "variant-preference-bigram-fold",
+        &sha256_file(&paths.overlay_variant_preferences)?,
+    )?);
+    for overlay in [&paths.chiaki_web_overlay_bigrams, &paths.overlay_bigrams] {
+        importers::reject_variant_bigram_rows(overlay, &preferred_by_variant)?;
+    }
     import_chiaki_web_bigrams(
         &mut conn,
         &cfg,
@@ -185,14 +197,6 @@ pub fn run() -> Result<()> {
     // After every bigram layer, overlays included: no context may pick 她/妳/它.
     drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
     drop_de_tone_policy_bigrams(&mut conn, &mut import_results)?;
-    // Corpus rows favour 下周/碼表; fold their context onto the preferred form.
-    import_results.push(db::fold_variant_bigrams(
-        &mut conn,
-        &preferred_by_variant,
-        &repo_relative(&cfg.root, &paths.overlay_variant_preferences)?,
-        "variant-preference-bigram-fold",
-        &sha256_file(&paths.overlay_variant_preferences)?,
-    )?);
     import_punctuations(
         &mut conn,
         &cfg,
