@@ -1,0 +1,24 @@
+# 再 phrases split into words; each gets a weight floor and its 在 twin is capped below it.
+# Only uses where 在 does not read naturally: 再等, 再一次, 再這樣, 再這麼, 再多, 再確認
+# are left out because 在等車, 在一次比賽中, 在這樣的天氣裡 and similar are common.
+再	怎麼
+再	也
+再	等等
+再	試
+再	試試
+再	試試看
+再	約
+再	一遍
+再	來
+再	說
+再	見
+再	看看
+再	次
+再	度
+再	加上
+再	過
+下次	再
+以後	再
+然後	再
+之後	再
+明天	再

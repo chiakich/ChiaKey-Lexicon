@@ -167,6 +167,13 @@ pub fn run() -> Result<()> {
         &mut source_keys,
         &mut import_results,
     )?;
+    import_again_phrase_policy(
+        &mut conn,
+        &cfg,
+        &paths,
+        &mut source_keys,
+        &mut import_results,
+    )?;
     import_openformosa_common_voice_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     // tw-ly-transcript bigrams are retired: after removing its 65 nq-bound 得/部份
     // rows the layer still adds nothing over chiaki-tw-homophone-bigram (+0.07% on
@@ -183,6 +190,8 @@ pub fn run() -> Result<()> {
         "variant-preference-bigram-fold",
         &sha256_file(&paths.overlay_variant_preferences)?,
     )?);
+    // Corpus layers only: reviewed overlay rows such as 要→試 must survive.
+    drop_dominant_single_char_bigrams(&mut conn, &mut import_results)?;
     for overlay in [&paths.chiaki_web_overlay_bigrams, &paths.overlay_bigrams] {
         importers::reject_variant_bigram_rows(overlay, &preferred_by_variant)?;
     }
@@ -288,6 +297,7 @@ fn verify_inputs(
         paths.overlay_bigrams.clone(),
         paths.overlay_reading_supplements.clone(),
         paths.overlay_variant_preferences.clone(),
+        paths.overlay_again_phrases.clone(),
         paths.chiaki_web_overlay_unigrams.clone(),
         paths.chiaki_web_overlay_bigrams.clone(),
         paths.chiakey_auto_hotwords_phrases.clone(),
@@ -899,6 +909,46 @@ fn import_variant_preference_policy(
     Ok(())
 }
 
+// 在/再 share one weight, and 你在-style fragments win the merge, so 再 phrases
+// need a floor of their own; only uses that cannot read as 在 are listed.
+fn import_again_phrase_policy(
+    conn: &mut Connection,
+    cfg: &Config,
+    paths: &ReleasePaths,
+    source_keys: &mut HashMap<(String, String), SourceRecord>,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let phrases = importers::parse_again_phrases(&paths.overlay_again_phrases)?;
+    let rows = db::load_unigram_rows(conn)?;
+    let (floors, caps, seen, skipped) = importers::generate_again_phrase_policy(&rows, &phrases);
+    let source_path = repo_relative(&cfg.root, &paths.overlay_again_phrases)?;
+    let source_sha256 = sha256_file(&paths.overlay_again_phrases)?;
+    let result = db::apply_records(
+        conn,
+        floors,
+        &source_path,
+        "again-phrase-floor",
+        &source_sha256,
+        seen,
+        skipped,
+        false,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    let result = db::apply_qstring_variant_demotions(
+        conn,
+        &caps,
+        &format!("{source_path}#twin-caps"),
+        "again-phrase-twin-cap",
+        &source_sha256,
+        caps.len(),
+        0,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
 fn drop_person_pronoun_variant_bigrams(
     conn: &mut Connection,
     import_results: &mut Vec<ImportResult>,
@@ -942,6 +992,33 @@ fn drop_de_tone_policy_bigrams(
         "generated/de-tone-policy-bigram-removals",
         "de-tone-policy-bigram-removal",
         &sha256_bytes(b"de-tone policy bigram removals v1"),
+    )?;
+    import_results.push(result);
+    Ok(())
+}
+
+// Readings whose top character is so common that rare-pair bigrams (室→溫,
+// 示→範) must not swap in a homophone; widening the list cost accuracy.
+const DOMINANT_SINGLE_CHARACTERS: [(&str, &str); 2] = [("0_", "是"), ("cf", "到")];
+
+fn drop_dominant_single_char_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let mut tokens = Vec::new();
+    for (qstring, dominant) in DOMINANT_SINGLE_CHARACTERS {
+        for character in db::single_characters_at_reading(conn, qstring)? {
+            if character != dominant {
+                tokens.push((qstring.to_string(), character));
+            }
+        }
+    }
+    let result = db::delete_bigram_tokens_at_reading(
+        conn,
+        &tokens,
+        "generated/dominant-single-char-bigram-removals",
+        "dominant-single-char-bigram-removal",
+        &sha256_bytes(b"dominant single-char bigram removals v1"),
     )?;
     import_results.push(result);
     Ok(())
