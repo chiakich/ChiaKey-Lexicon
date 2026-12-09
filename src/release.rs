@@ -997,8 +997,8 @@ fn drop_de_tone_policy_bigrams(
     Ok(())
 }
 
-// Readings whose top character is so common that rare-pair bigrams (視→烤箱,
-// 進士→試) must not swap in a homophone; widening the list cost accuracy.
+// Readings whose top character is so common that rare-pair bigrams (室→溫,
+// 示→範) must not swap in a homophone; widening the list cost accuracy.
 const DOMINANT_SINGLE_CHARACTERS: [(&str, &str); 2] = [("0_", "是"), ("cf", "到")];
 
 fn drop_dominant_single_char_bigrams(
