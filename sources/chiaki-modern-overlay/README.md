@@ -96,6 +96,8 @@ qstring<TAB>phrase<TAB>tags
 
 帶 `bu-tone-coverage` tag 的列補「不」的本調讀音。「不」在四聲前變調成 ㄅㄨˊ、在正反問句與補語結構中弱化成 ㄅㄨ˙，使用者多半打變調後的音，但也有人照辭典打本調 ㄅㄨˋ；兩種讀音都應能出字。語料統計只會記下變調後的讀音，於是「吃不下」只有 `=@`／`{n`、沒有 `L_`，`ㄔ ㄅㄨˋ ㄒㄧㄚˋ` 只能走「吃＋部下」。反方向的缺口（essay 來的詞只有本調）已由帶 `bu-sandhi-reading` tag 的 243 列補上。這批列由 `scripts/audit/audit-bu-tone-readings.mjs` 從詞庫機械列舉：含「不」且缺對應 `L_` 讀音的既有詞，把每個 `=@`／`{n` 音節換成 `L_` 當補充讀音。因為原讀音不會被動到，變調讀音仍然照舊可打。
 
+帶 `yi-tone-coverage` tag 的列補「一」的讀音。「一」在四聲（與原為四聲的輕聲，如「個」）前變調成 ㄧˊ、在一二三聲前變調成 ㄧˋ，使用者有人打變調、有人照字打 ㄧ。語料與辭典來源常只收其中一種，例如「一個」原本沒有 ㄧˊ ㄍㄜˋ。這批列由 `scripts/audit/audit-yi-tone-readings.mjs` 從詞庫機械列舉：含「一」且後面還有字的既有詞，同時補上本調 ㄧ 與標準變調兩種讀音。數字、序數與日期（第一、一月、一一〇）一律保持 ㄧ，不產生變調列；含 她／它 等非人部代名詞的詞也不補。
+
 這張表本身不隨這個檔案內嵌字典原文（釋義、例句等），只有讀音；release 匯入時也不會讀取moedict-data 本身。
 
 `moedict-reviewed` 的列仍然是這張表的主力，每次 release 照常匯入；**功臣身退的是產生流程，不是資料**。`scripts/audit/audit-moedict-readings.mjs` 與`scripts/lexicon/generate-moedict-readings.mjs` 只保留作為當初產生過程的紀錄，**不要再重跑**：generator 會覆寫整份檔案，而這張表現在有 6,951 列不是 moedict 來的（`bu-tone-coverage`、`reviewed-reading`、`tw-usage-reading` 等），重跑會全部清掉。要調整 moedict 那批讀音，直接改這張表的對應列。
