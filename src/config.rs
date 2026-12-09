@@ -67,6 +67,7 @@ pub const OPENFORMOSA_COMMON_VOICE_SOURCE_NAME: &str =
 pub const OPENCC_VARIANT_SOURCE_ID: &str = "opencc-variant-policy";
 pub const PERSON_PRONOUN_VARIANT_SOURCE_ID: &str = "person-pronoun-variant-policy";
 pub const VARIANT_PREFERENCE_SOURCE_ID: &str = "variant-preference-policy";
+pub const AGAIN_PHRASE_SOURCE_ID: &str = "again-phrase-policy";
 pub const FRAGMENT_DENYLIST_SOURCE_ID: &str = "chiaki-fragment-denylist";
 pub const FRAGMENT_DENYLIST_SOURCE_NAME: &str = "ChiaKey non-lexical fragment weight caps";
 pub const UNIGRAM_EXCLUSIONS_SOURCE_ID: &str = "chiaki-unigram-exclusions";

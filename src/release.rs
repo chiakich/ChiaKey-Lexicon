@@ -167,6 +167,13 @@ pub fn run() -> Result<()> {
         &mut source_keys,
         &mut import_results,
     )?;
+    import_again_phrase_policy(
+        &mut conn,
+        &cfg,
+        &paths,
+        &mut source_keys,
+        &mut import_results,
+    )?;
     import_openformosa_common_voice_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     // tw-ly-transcript bigrams are retired: after removing its 65 nq-bound 得/部份
     // rows the layer still adds nothing over chiaki-tw-homophone-bigram (+0.07% on
@@ -289,6 +296,7 @@ fn verify_inputs(
         paths.overlay_bigrams.clone(),
         paths.overlay_reading_supplements.clone(),
         paths.overlay_variant_preferences.clone(),
+        paths.overlay_again_phrases.clone(),
         paths.chiaki_web_overlay_unigrams.clone(),
         paths.chiaki_web_overlay_bigrams.clone(),
         paths.chiakey_auto_hotwords_phrases.clone(),
@@ -894,6 +902,46 @@ fn import_variant_preference_policy(
         &sha256_file(&paths.overlay_variant_preferences)?,
         seen,
         skipped,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
+// 在/再 share one weight, and 你在-style fragments win the merge, so 再 phrases
+// need a floor of their own; only uses that cannot read as 在 are listed.
+fn import_again_phrase_policy(
+    conn: &mut Connection,
+    cfg: &Config,
+    paths: &ReleasePaths,
+    source_keys: &mut HashMap<(String, String), SourceRecord>,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let phrases = importers::parse_again_phrases(&paths.overlay_again_phrases)?;
+    let rows = db::load_unigram_rows(conn)?;
+    let (floors, caps, seen, skipped) = importers::generate_again_phrase_policy(&rows, &phrases);
+    let source_path = repo_relative(&cfg.root, &paths.overlay_again_phrases)?;
+    let source_sha256 = sha256_file(&paths.overlay_again_phrases)?;
+    let result = db::apply_records(
+        conn,
+        floors,
+        &source_path,
+        "again-phrase-floor",
+        &source_sha256,
+        seen,
+        skipped,
+        false,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    let result = db::apply_qstring_variant_demotions(
+        conn,
+        &caps,
+        &format!("{source_path}#twin-caps"),
+        "again-phrase-twin-cap",
+        &source_sha256,
+        caps.len(),
+        0,
     )?;
     remember_records(source_keys, &result);
     import_results.push(result);

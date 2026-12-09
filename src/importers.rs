@@ -1,5 +1,5 @@
 use crate::config::{
-    Config, CHIAKEY_AUTO_HOTWORDS_SOURCE_ID, CHIAKI_WEB_OVERLAY_SOURCE_ID,
+    Config, AGAIN_PHRASE_SOURCE_ID, CHIAKEY_AUTO_HOTWORDS_SOURCE_ID, CHIAKI_WEB_OVERLAY_SOURCE_ID,
     GENERATED_CHARACTER_EVIDENCE_SOURCE_ID, LIBCHEWING_SOURCE_ID, OPENCC_VARIANT_SOURCE_ID,
     OVERLAY_SOURCE_ID, PERSON_PRONOUN_VARIANT_SOURCE_ID, RIME_ESSAY_SOURCE_ID,
     VARIANT_PREFERENCE_SOURCE_ID,
@@ -1468,6 +1468,117 @@ pub fn generate_variant_preference_demotions(
     )
 }
 
+pub const AGAIN_PHRASE_WEIGHT_FLOOR: f64 = -1.0;
+const AGAIN_CHARACTER: &str = "再";
+
+// Each line is the phrase split into words, so every reading combination of its parts is covered.
+pub fn parse_again_phrases(path: &Path) -> Result<Vec<Vec<String>>> {
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let mut phrases = Vec::new();
+    let mut seen = HashSet::new();
+    for (line_number, line) in content.lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts = line.split('\t').map(str::to_string).collect::<Vec<_>>();
+        if parts.len() < 2
+            || parts.iter().any(String::is_empty)
+            || parts
+                .iter()
+                .filter(|part| part.as_str() == AGAIN_CHARACTER)
+                .count()
+                != 1
+        {
+            bail!(
+                "{}:{}: expected 再 and its neighbouring words separated by tabs",
+                path.display(),
+                line_number + 1
+            );
+        }
+        if !seen.insert(parts.concat()) {
+            bail!(
+                "{}:{}: duplicate phrase {}",
+                path.display(),
+                line_number + 1,
+                parts.concat()
+            );
+        }
+        phrases.push(parts);
+    }
+    Ok(phrases)
+}
+
+// Raises listed 再 phrases to a floor and caps their 在 twin just below, at every
+// reading the parts can take; returns (floors, twin caps, seen, skipped).
+pub fn generate_again_phrase_policy(
+    unigram_rows: &[(String, String, f64)],
+    phrases: &[Vec<String>],
+) -> (Vec<SourceRecord>, Vec<SourceRecord>, usize, usize) {
+    let mut readings: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut weight_by_key: HashMap<(&str, &str), f64> = HashMap::new();
+    for (qstring, phrase, weight) in unigram_rows {
+        let entry = readings.entry(phrase.as_str()).or_default();
+        if !entry.contains(&qstring.as_str()) {
+            entry.push(qstring.as_str());
+        }
+        weight_by_key
+            .entry((qstring.as_str(), phrase.as_str()))
+            .and_modify(|existing| *existing = existing.max(*weight))
+            .or_insert(*weight);
+    }
+    let (mut floors, mut caps, mut skipped) = (Vec::new(), Vec::new(), 0);
+    for parts in phrases {
+        let phrase = parts.concat();
+        let twin = phrase.replace(AGAIN_CHARACTER, "在");
+        let mut qstrings = vec![String::new()];
+        for part in parts {
+            let part_readings = readings.get(part.as_str()).cloned().unwrap_or_default();
+            qstrings = qstrings
+                .iter()
+                .flat_map(|prefix| part_readings.iter().map(move |q| format!("{prefix}{q}")))
+                .collect();
+        }
+        // Readings only the whole phrase carries (再怎麼 at ㄇㄜ˙) are floored too.
+        if let Some(own) = readings.get(phrase.as_str()) {
+            qstrings.extend(own.iter().map(|q| q.to_string()));
+        }
+        if qstrings.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        qstrings.sort();
+        qstrings.dedup();
+        for qstring in qstrings {
+            let current = weight_by_key
+                .get(&(qstring.as_str(), phrase.as_str()))
+                .copied();
+            let weight = current.map_or(AGAIN_PHRASE_WEIGHT_FLOOR, |w| {
+                w.max(AGAIN_PHRASE_WEIGHT_FLOOR)
+            });
+            if current.map_or(true, |w| w < AGAIN_PHRASE_WEIGHT_FLOOR) {
+                floors.push(SourceRecord {
+                    qstring: qstring.clone(),
+                    phrase: phrase.clone(),
+                    weight,
+                    source_id: AGAIN_PHRASE_SOURCE_ID,
+                    tags: format!("unigram,{AGAIN_PHRASE_SOURCE_ID},again-phrase-floor"),
+                });
+            }
+            if weight_by_key.contains_key(&(qstring.as_str(), twin.as_str())) {
+                caps.push(SourceRecord {
+                    qstring,
+                    phrase: twin.clone(),
+                    weight: round6(weight - COUNTERPART_DEMOTION_MARGIN),
+                    source_id: AGAIN_PHRASE_SOURCE_ID,
+                    tags: format!("unigram,{AGAIN_PHRASE_SOURCE_ID},again-phrase-twin,{phrase}"),
+                });
+            }
+        }
+    }
+    (floors, caps, phrases.len(), skipped)
+}
+
 // Caps each phrase below its counterpart at the same qstring, using final weights.
 fn generate_counterpart_demotions(
     unigram_rows: &[(String, String, f64)],
@@ -1939,9 +2050,10 @@ fn round6(value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        calibrate_bigram_boost, generate_person_pronoun_variant_demotions,
-        generate_variant_preference_demotions, joined_phrase_records_from_bigrams,
-        libchewing_weight, parse_bigram_overlay, parse_conversion_rules, parse_explicit_overlay,
+        calibrate_bigram_boost, generate_again_phrase_policy,
+        generate_person_pronoun_variant_demotions, generate_variant_preference_demotions,
+        joined_phrase_records_from_bigrams, libchewing_weight, parse_again_phrases,
+        parse_bigram_overlay, parse_conversion_rules, parse_explicit_overlay,
         parse_fragment_demotions, parse_reading_supplements, parse_rime_essay,
         parse_rime_existing_phrase_reranks, parse_rime_overlap_reranks,
         parse_single_char_homophone_reranks, parse_variant_demotions, parse_variant_preferences,
@@ -3219,6 +3331,61 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].phrase, "週到");
         assert_eq!(records[0].weight, -1.382);
+    }
+
+    #[test]
+    fn floors_again_phrases_at_every_reading_and_caps_their_zai_twin() {
+        let rows = vec![
+            ("_d".to_string(), "再".to_string(), -0.89),
+            ("]Zlq".to_string(), "怎麼".to_string(), -0.81),
+            ("mRlq".to_string(), "怎麼".to_string(), -0.81),
+            ("_d]Zlq".to_string(), "再怎麼".to_string(), -2.04),
+            ("_dmRlq".to_string(), "在怎麼".to_string(), -0.5),
+            ("_dmRk@".to_string(), "再怎麼".to_string(), -2.04),
+            ("_d03".to_string(), "再說".to_string(), -0.94),
+            ("03".to_string(), "說".to_string(), -0.6),
+        ];
+        let phrases = vec![
+            vec!["再".to_string(), "怎麼".to_string()],
+            vec!["再".to_string(), "說".to_string()],
+            vec!["再".to_string(), "沒有讀音".to_string()],
+        ];
+
+        let (floors, caps, seen, skipped) = generate_again_phrase_policy(&rows, &phrases);
+
+        assert_eq!((seen, skipped), (3, 1));
+        let floored = floors
+            .iter()
+            .map(|r| (r.qstring.as_str(), r.phrase.as_str(), r.weight))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            floored,
+            vec![
+                ("_d]Zlq", "再怎麼", -1.0),
+                ("_dmRk@", "再怎麼", -1.0),
+                ("_dmRlq", "再怎麼", -1.0)
+            ]
+        );
+        assert_eq!(caps.len(), 1);
+        assert_eq!(
+            (caps[0].qstring.as_str(), caps[0].weight),
+            ("_dmRlq", -1.01)
+        );
+    }
+
+    #[test]
+    fn rejects_again_phrases_without_exactly_one_zai_or_duplicated() {
+        let ok = temp_file("again-ok", "# parts\n下次\t再\n");
+        assert_eq!(parse_again_phrases(&ok).unwrap(), vec![vec!["下次", "再"]]);
+        let no_again = temp_file("again-none", "下次\t在\n");
+        assert!(parse_again_phrases(&no_again).is_err());
+        let single = temp_file("again-single", "再說\n");
+        assert!(parse_again_phrases(&single).is_err());
+        let duplicate = temp_file("again-dup", "再\t說\n再\t說\n");
+        assert!(parse_again_phrases(&duplicate).is_err());
+        for path in [ok, no_again, single, duplicate] {
+            let _ = fs::remove_file(path);
+        }
     }
 
     #[test]
