@@ -190,6 +190,8 @@ pub fn run() -> Result<()> {
         "variant-preference-bigram-fold",
         &sha256_file(&paths.overlay_variant_preferences)?,
     )?);
+    // Corpus layers only: reviewed overlay rows such as 要→試 must survive.
+    drop_dominant_single_char_bigrams(&mut conn, &mut import_results)?;
     for overlay in [&paths.chiaki_web_overlay_bigrams, &paths.overlay_bigrams] {
         importers::reject_variant_bigram_rows(overlay, &preferred_by_variant)?;
     }
@@ -204,7 +206,6 @@ pub fn run() -> Result<()> {
     // After every bigram layer, overlays included: no context may pick 她/妳/它.
     drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
     drop_de_tone_policy_bigrams(&mut conn, &mut import_results)?;
-    drop_dominant_single_char_bigrams(&mut conn, &mut import_results)?;
     import_punctuations(
         &mut conn,
         &cfg,

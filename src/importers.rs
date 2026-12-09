@@ -1489,6 +1489,9 @@ pub fn parse_again_phrases(path: &Path) -> Result<Vec<Vec<String>>> {
                 .filter(|part| part.as_str() == AGAIN_CHARACTER)
                 .count()
                 != 1
+            || parts
+                .iter()
+                .any(|part| part != AGAIN_CHARACTER && part.contains(AGAIN_CHARACTER))
         {
             bail!(
                 "{}:{}: expected 再 and its neighbouring words separated by tabs",
@@ -1517,7 +1520,21 @@ pub fn generate_again_phrase_policy(
 ) -> (Vec<SourceRecord>, Vec<SourceRecord>, usize, usize) {
     let mut readings: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut weight_by_key: HashMap<(&str, &str), f64> = HashMap::new();
+    // Single characters only use their top reading: 說 at ㄕㄨㄟˋ must not get 再說.
+    let mut primary: HashMap<&str, (&str, f64)> = HashMap::new();
     for (qstring, phrase, weight) in unigram_rows {
+        if phrase.chars().count() == 1
+            && !(qstring.starts_with("_punctuation_") || qstring.starts_with("_ctrl_"))
+        {
+            primary
+                .entry(phrase.as_str())
+                .and_modify(|best| {
+                    if *weight > best.1 || (*weight == best.1 && qstring.as_str() < best.0) {
+                        *best = (qstring.as_str(), *weight);
+                    }
+                })
+                .or_insert((qstring.as_str(), *weight));
+        }
         let entry = readings.entry(phrase.as_str()).or_default();
         if !entry.contains(&qstring.as_str()) {
             entry.push(qstring.as_str());
@@ -1527,13 +1544,17 @@ pub fn generate_again_phrase_policy(
             .and_modify(|existing| *existing = existing.max(*weight))
             .or_insert(*weight);
     }
-    let (mut floors, mut caps, mut skipped) = (Vec::new(), Vec::new(), 0);
+    let (mut floors, mut caps, mut seen, mut skipped) = (Vec::new(), Vec::new(), 0, 0);
     for parts in phrases {
         let phrase = parts.concat();
         let twin = phrase.replace(AGAIN_CHARACTER, "在");
         let mut qstrings = vec![String::new()];
         for part in parts {
-            let part_readings = readings.get(part.as_str()).cloned().unwrap_or_default();
+            let part_readings = match primary.get(part.as_str()) {
+                Some((qstring, _)) => vec![*qstring],
+                None if part.chars().count() == 1 => Vec::new(),
+                None => readings.get(part.as_str()).cloned().unwrap_or_default(),
+            };
             qstrings = qstrings
                 .iter()
                 .flat_map(|prefix| part_readings.iter().map(move |q| format!("{prefix}{q}")))
@@ -1549,6 +1570,7 @@ pub fn generate_again_phrase_policy(
         }
         qstrings.sort();
         qstrings.dedup();
+        seen += qstrings.len();
         for qstring in qstrings {
             let current = weight_by_key
                 .get(&(qstring.as_str(), phrase.as_str()))
@@ -1556,7 +1578,7 @@ pub fn generate_again_phrase_policy(
             let weight = current.map_or(AGAIN_PHRASE_WEIGHT_FLOOR, |w| {
                 w.max(AGAIN_PHRASE_WEIGHT_FLOOR)
             });
-            if current.map_or(true, |w| w < AGAIN_PHRASE_WEIGHT_FLOOR) {
+            if current.is_none_or(|w| w < AGAIN_PHRASE_WEIGHT_FLOOR) {
                 floors.push(SourceRecord {
                     qstring: qstring.clone(),
                     phrase: phrase.clone(),
@@ -1576,7 +1598,7 @@ pub fn generate_again_phrase_policy(
             }
         }
     }
-    (floors, caps, phrases.len(), skipped)
+    (floors, caps, seen, skipped)
 }
 
 // Caps each phrase below its counterpart at the same qstring, using final weights.
@@ -3344,6 +3366,7 @@ mod tests {
             ("_dmRk@".to_string(), "再怎麼".to_string(), -2.04),
             ("_d03".to_string(), "再說".to_string(), -0.94),
             ("03".to_string(), "說".to_string(), -0.6),
+            ("Cf".to_string(), "說".to_string(), -1.59),
         ];
         let phrases = vec![
             vec!["再".to_string(), "怎麼".to_string()],
@@ -3353,7 +3376,8 @@ mod tests {
 
         let (floors, caps, seen, skipped) = generate_again_phrase_policy(&rows, &phrases);
 
-        assert_eq!((seen, skipped), (3, 1));
+        // 再怎麼 at three readings and 再說 only at 說's top reading.
+        assert_eq!((seen, skipped), (4, 1));
         let floored = floors
             .iter()
             .map(|r| (r.qstring.as_str(), r.phrase.as_str(), r.weight))
@@ -3383,7 +3407,9 @@ mod tests {
         assert!(parse_again_phrases(&single).is_err());
         let duplicate = temp_file("again-dup", "再\t說\n再\t說\n");
         assert!(parse_again_phrases(&duplicate).is_err());
-        for path in [ok, no_again, single, duplicate] {
+        let nested = temp_file("again-nested", "再\t再見\n");
+        assert!(parse_again_phrases(&nested).is_err());
+        for path in [ok, no_again, single, duplicate, nested] {
             let _ = fs::remove_file(path);
         }
     }
