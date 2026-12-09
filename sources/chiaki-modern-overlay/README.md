@@ -40,6 +40,21 @@ qstring<TAB>previous<TAB>current<TAB>probability
 
 此表用於修正「長句中兩個已存在詞的組合」選字，例如輸入 `天意難測` 時，若 walker 選成 `天意南側`，應加入 `天意 -> 難測` 的 bigram，而不是把整句當成缺詞。`qstring` 是 `previous` 的讀音 + 空白 + `current` 的讀音，`probability` 是 runtime bigram log-probability；人工修正常用接近 `-0.35` 到 `-0.80` 的值，越接近 0 越強。
 
+`variant-preferences.tsv`：
+
+```text
+preferred<TAB>variant
+```
+
+逐詞列出「偏好寫法」與「異體寫法」，例如 `下週`／`下周`、`碼錶`／`碼表`、`周到`／`週到`。只列同一個詞的不同寫法；`表面`／`錶面`、`名表`／`名錶` 這類意思不同的詞不收。
+
+release 時只在兩個詞共用同一個讀音（qstring）時套用：
+
+- unigram：在所有 unigram 來源與政策之後，異體詞的權重壓到偏好詞減 0.01 以下。
+- bigram：語料 bigram 層匯入後、人工 overlay 匯入前，異體詞當 `previous` 或 `current` 的列改寫成偏好詞；改寫後若與既有列重複，保留分數較高的那列。overlay 之後才匯入，所以碰撞時一律是人工列的值；web 與人工修正的 `bigrams.tsv` 若用了異體詞，release 會報錯中止。語料常寫異體（新聞用「下周」），改寫可以保留這些前後文，同時不讓它們把異體選出來。
+
+同一個異體只能對應一個偏好詞，偏好詞也不能同時是異體；格式錯誤（含欄位前後空白）或重複時 release 會報錯中止。
+
 `reading-supplements.tsv`：
 
 ```text
