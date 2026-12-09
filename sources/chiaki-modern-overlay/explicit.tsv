@@ -1766,3 +1766,33 @@ zj	徇	-2.1355835	chiaki-modern-overlay,polyphone-reading-weight,vanguard-fixed-
 =A	挾	-1.743831	chiaki-modern-overlay,polyphone-reading-weight,vanguard-fixed-anchor,reading-demote
 n?A_	直繫	-3.646107	chiaki-modern-overlay,generated,rare-word-cap,reading-demote
 CRA_	所繫	-2.256839	chiaki-modern-overlay,generated,rare-word-cap,reading-demote
+# Same-reading reorders from a typing-error review: each word sits 0.1 above its rival only where
+# a natural-proportion corpus sentence sample gained at least twice what it lost.
+L`Wl	下訂	-1.436648	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+L`2@	下集	-1.125350	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+L_0_	不是	-2.248968	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+Qd3:	代班	-1.498908	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+6C2f	何謂	-0.793361	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+y<:L	光陽	-1.982919	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+lIvY	函館	-1.240000	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+t73>	刀工	-2.337434	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+xg=_	受力	-1.871742	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+A0g;	失溫	-2.239420	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+SWI:	小編	-1.702193	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+UZ4i	很讚	-2.073546	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+UZ:b	很餓	-2.276741	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+phcf	按到	-1.265346	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+4:wI	攀岩	-2.087817	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+C:C:	珊珊	-1.540198	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+=_KP	立馬	-1.268870	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+:_4_A_	第四季	-1.331843	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+VBF0	羅伊	-1.925656	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+lOlO	補補	-1.639933	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+Wl];	訂金	-1.078272	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+2P5_	語意	-1.038598	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+Db];	課金	-1.801366	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+S_aJ	路權	-1.933736	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+g5Od	開賣	-2.208207	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+KMtO	零股	-1.615225	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+hfg6	靠杯	-0.400000	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+O1O1	鴨鴨	-1.112597	chiaki-modern-overlay,manual,corpus-verified,homophone-order

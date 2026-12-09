@@ -6471,3 +6471,28 @@ l0C_	出戲	-1.553382	chiaki-modern-overlay,auto-pr
 ^fDb	奧客	-2.041487	chiaki-modern-overlay,auto-pr
 @@@@p4p4	服服貼貼	-4.844084	chiaki-modern-overlay,manual
 B8?1	教他	-1.862811	chiaki-modern-overlay,auto-pr
+# Missing words and readings from a typing-error review, each checked on a PTT/Plurk/Wikipedia
+# sentence sample that mixes the word with its same-reading rival in natural proportion.
+# No rival: -1.5. Rival, and the sample gains at least twice what it loses: rival + 0.1.
+# Otherwise rival - 0.3, so the word is offered without taking the default.
+|JZ_	人柱	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+O_Wl	付訂	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+TJM<	圓剛	-2.161923	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+3>3M	宮藤	-2.443484	chiaki-modern-overlay,manual,corpus-verified,below-rival
+SWN_	小牧	-2.487508	chiaki-modern-overlay,manual,corpus-verified,below-rival
+VOH<	彼方	-1.586861	chiaki-modern-overlay,manual,corpus-verified,below-rival
+<i<i	惦惦	-1.944714	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+0_^lL_	拭鏡布	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+Udw[	概想	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+S<u?	樟宜	-1.650000	chiaki-modern-overlay,manual,corpus-verified,below-rival
+A@Od	獨賣	-1.930000	chiaki-modern-overlay,manual,corpus-verified,homophone-order
+3ae\	破梗	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+h<QM	箱型	-1.753014	chiaki-modern-overlay,manual,corpus-verified,below-rival
+>K>C	芹澤	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+FWWl	表訂	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+0_L_l0	試不出	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+bOIX0_	起手式	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+0J3>Qd|f	連工帶料	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+R@@Z	魚捲	-1.500000	chiaki-modern-overlay,manual,corpus-verified,missing-word
+7`R0	炸雞	-1.263298	chiaki-modern-overlay,manual,corpus-verified,alt-reading
+U_~L	酷澎	-2.400000	chiaki-modern-overlay,manual,corpus-verified,alt-reading
