@@ -158,6 +158,11 @@ stored = min( unigram(current) + boost + (raw − raw_max_of_source), −0.05 )
 
 - `chiaki-rime-conversion-policy`：OpenCC `t2tw` 後的 Rime 例外規則，只保留地名 `里`、食物詞 `里肌` 等 `t2tw` 無法安全判斷的專案偏好。
 - `chiaki-fragment-denylist`：句段碎片權重上限（降低偷字造成的錯誤斷詞），在 explicit overlay 後最後套用並優先於一般排序調整。
+- 人部代名詞政策：代名詞預設一律輸出人部字形。含 `她`、`它`、`牠`、`祂` 的詞壓在對應的 `他` 詞之下，含 `妳`、`祢` 的詞壓在對應的 `你` 詞之下；所有 bigram 層（含人工 overlay）裡含這些字的列一律移除。非人部字形仍可從候選中選取。
+- 異體字偏好：`chiaki-modern-overlay/variant-preferences.tsv` 逐詞列出「偏好寫法 ← 異體寫法」（例如 `下週` ← `下周`、`碼錶` ← `碼表`）。同讀音下異體詞的 unigram 壓在偏好詞之下；bigram 層裡異體詞的列改寫到偏好詞上，保留前後文資訊。
+- 「再」詞組：`chiaki-modern-overlay/again-phrases.tsv` 列出只能讀成「再」的詞組（例如 `再怎麼`、`下次再`）。`在`、`再` 單字權重相同，`你在` 這類碎片詞又常把「在」併進前一個詞，所以這些詞組在每個讀音組合都給一個權重下限，同讀音的「在」版本壓在它之下。`再等`、`再這樣` 這類「在」也很常見的寫法刻意不收。
+- 的／地／得 聲調政策：ㄉㄜ˙ 只用 `的`、ㄉㄜˊ 只用 `得`、ㄉㄧˋ 只用 `地`。所有 bigram 層裡在這三個讀音上用了其他兩字的列一律移除。
+- 高頻單字保護：ㄕˋ 的 `是`、ㄉㄠˋ 的 `到` 遠比同音字常用，語料 bigram 層裡在這兩個讀音上用了其他單字的列一律移除，避免罕見詞對（例如 `室→溫`、`示→範`）把同音字換進來；人工審查的 overlay 列（例如 `要→試`）保留。名單刻意很短，擴大到其他虛詞會讓準確率下降。
 - `chiaki-unigram-exclusions`：以精確的 `(qstring, 詞語)` 排除錯音或錯詞，在所有來源匯入後套用。
 
 ## 整合方式
@@ -174,8 +179,8 @@ Release builder 的整合流程是具有確定性的：
 7. 匯入 `chiaki-web-overlay/unigrams.tsv`、`chiaki-modern-overlay/unigrams.tsv` 與 auto-hotwords，並以 phrase evidence 補強單字讀音。
 8. 由 OpenCC `t2tw` 產生同 qstring variant 權重上限，並套用 Rime 單字同音 rerank。
 9. 匯入 `chiaki-modern-overlay/explicit.tsv`，處理專案自有且需要指定 qstring 或排序的精準修正；它覆蓋所有一般 unigram 來源與前述校正。
-10. 套用 `chiaki-fragment-denylist`，把偷字的非詞彙碎片壓到安全界；這個安全上限優先於 explicit overlay。
-11. 依序匯入 bigram 來源：`openformosa-common-voice-25-zh-tw`、`chiaki-tw-homophone-bigram`、`chiaki-tw-pmi-bigram`、`chiaki-web-overlay`、`chiaki-modern-overlay`。後匯入者覆蓋前者的重疊 rows，因此人工審查過的 web overlay 與人工修正 overlay 位於語料統計來源之上；`chiaki-tw-pmi-bigram` 另外會把同一前文下的分數壓在人工列之下。
+10. 套用 `chiaki-fragment-denylist`，把偷字的非詞彙碎片壓到安全界；這個安全上限優先於 explicit overlay。最後套用人部代名詞政策與異體字偏好的 unigram 權重上限。
+11. 依序匯入 bigram 來源：`openformosa-common-voice-25-zh-tw`、`chiaki-tw-homophone-bigram`、`chiaki-tw-pmi-bigram`、`chiaki-web-overlay`、`chiaki-modern-overlay`。後匯入者覆蓋前者的重疊 rows，因此人工審查過的 web overlay 與人工修正 overlay 位於語料統計來源之上；`chiaki-tw-pmi-bigram` 另外會把同一前文下的分數壓在人工列之下。語料層匯入後、兩個 overlay 匯入前，把異體字偏好表裡異體詞的列改寫到偏好詞上，並套用高頻單字保護，overlay 本身不可含異體詞。全部匯入後，移除 `previous` 或 `current` 含非人部代名詞的列，以及違反的／地／得聲調政策的列。
 12. 補入 runtime compatibility data：BPMF 標點、ChiaKey supplemental symbol list、canned messages、Mozc 顏文字、module CIN tables。
 13. 套用 `chiaki-unigram-exclusions`，移除經人工確認的精確錯誤讀音配對與其相關 bigram。
 14. 從最終 `unigrams` 派生 `associated_phrases`，供聯想詞提示使用。

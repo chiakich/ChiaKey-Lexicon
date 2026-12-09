@@ -149,9 +149,25 @@ pub fn run() -> Result<()> {
         &mut source_keys,
         &mut import_results,
     )?;
-    // Last unigram-weight import: caps every 妳-phrase against its 你-counterpart's
-    // final weight, after fragment-demotions and all other overlays have settled.
-    import_ni_gender_variant_policy(
+    // Last unigram-weight import: caps every 她/它/妳-style phrase against its
+    // 人-radical counterpart's final weight, after all other overlays have settled.
+    import_person_pronoun_variant_policy(
+        &mut conn,
+        &cfg,
+        &paths,
+        &mut source_keys,
+        &mut import_results,
+    )?;
+    let preferred_by_variant =
+        importers::parse_variant_preferences(&paths.overlay_variant_preferences)?;
+    import_variant_preference_policy(
+        &mut conn,
+        &paths,
+        &preferred_by_variant,
+        &mut source_keys,
+        &mut import_results,
+    )?;
+    import_again_phrase_policy(
         &mut conn,
         &cfg,
         &paths,
@@ -165,6 +181,20 @@ pub fn run() -> Result<()> {
     // research notes are kept for provenance.
     import_chiaki_tw_homophone_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
     import_chiaki_tw_pmi_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
+    // Corpus rows favour 下周/碼表; fold them before the overlays so a manual row
+    // always wins a collision, and keep the overlays free of variants themselves.
+    import_results.push(db::fold_variant_bigrams(
+        &mut conn,
+        &preferred_by_variant,
+        &repo_relative(&cfg.root, &paths.overlay_variant_preferences)?,
+        "variant-preference-bigram-fold",
+        &sha256_file(&paths.overlay_variant_preferences)?,
+    )?);
+    // Corpus layers only: reviewed overlay rows such as 要→試 must survive.
+    drop_dominant_single_char_bigrams(&mut conn, &mut import_results)?;
+    for overlay in [&paths.chiaki_web_overlay_bigrams, &paths.overlay_bigrams] {
+        importers::reject_variant_bigram_rows(overlay, &preferred_by_variant)?;
+    }
     import_chiaki_web_bigrams(
         &mut conn,
         &cfg,
@@ -173,6 +203,9 @@ pub fn run() -> Result<()> {
         &mut import_results,
     )?;
     import_chiaki_modern_bigrams(&mut conn, &cfg, &paths, &mut import_results)?;
+    // After every bigram layer, overlays included: no context may pick 她/妳/它.
+    drop_person_pronoun_variant_bigrams(&mut conn, &mut import_results)?;
+    drop_de_tone_policy_bigrams(&mut conn, &mut import_results)?;
     import_punctuations(
         &mut conn,
         &cfg,
@@ -263,6 +296,8 @@ fn verify_inputs(
         paths.overlay_explicit.clone(),
         paths.overlay_bigrams.clone(),
         paths.overlay_reading_supplements.clone(),
+        paths.overlay_variant_preferences.clone(),
+        paths.overlay_again_phrases.clone(),
         paths.chiaki_web_overlay_unigrams.clone(),
         paths.chiaki_web_overlay_bigrams.clone(),
         paths.chiakey_auto_hotwords_phrases.clone(),
@@ -825,7 +860,7 @@ fn import_opencc_variant_policy(
     Ok(())
 }
 
-fn import_ni_gender_variant_policy(
+fn import_person_pronoun_variant_policy(
     conn: &mut Connection,
     _cfg: &Config,
     _paths: &ReleasePaths,
@@ -833,19 +868,158 @@ fn import_ni_gender_variant_policy(
     import_results: &mut Vec<ImportResult>,
 ) -> Result<()> {
     let rows = db::load_unigram_rows(conn)?;
-    let (records, seen, skipped) = importers::generate_ni_gender_variant_demotions(&rows);
-    let source_path = "generated/ni-gender-variant-demotions";
-    let source_sha256 = sha256_bytes(b"ni-gender qstring variant demotions v1");
+    let (records, seen, skipped) = importers::generate_person_pronoun_variant_demotions(&rows);
+    let source_path = "generated/person-pronoun-variant-demotions";
+    let source_sha256 = sha256_bytes(b"person-pronoun qstring variant demotions v1");
     let result = db::apply_qstring_variant_demotions(
         conn,
         &records,
         source_path,
-        "ni-gender-variant-demotion",
+        "person-pronoun-variant-demotion",
         &source_sha256,
         seen,
         skipped,
     )?;
     remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
+fn import_variant_preference_policy(
+    conn: &mut Connection,
+    paths: &ReleasePaths,
+    preferred_by_variant: &HashMap<String, String>,
+    source_keys: &mut HashMap<(String, String), SourceRecord>,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let rows = db::load_unigram_rows(conn)?;
+    let (records, seen, skipped) =
+        importers::generate_variant_preference_demotions(&rows, preferred_by_variant);
+    let result = db::apply_qstring_variant_demotions(
+        conn,
+        &records,
+        "generated/variant-preference-demotions",
+        "variant-preference-demotion",
+        &sha256_file(&paths.overlay_variant_preferences)?,
+        seen,
+        skipped,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
+// 在/再 share one weight, and 你在-style fragments win the merge, so 再 phrases
+// need a floor of their own; only uses that cannot read as 在 are listed.
+fn import_again_phrase_policy(
+    conn: &mut Connection,
+    cfg: &Config,
+    paths: &ReleasePaths,
+    source_keys: &mut HashMap<(String, String), SourceRecord>,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let phrases = importers::parse_again_phrases(&paths.overlay_again_phrases)?;
+    let rows = db::load_unigram_rows(conn)?;
+    let (floors, caps, seen, skipped) = importers::generate_again_phrase_policy(&rows, &phrases);
+    let source_path = repo_relative(&cfg.root, &paths.overlay_again_phrases)?;
+    let source_sha256 = sha256_file(&paths.overlay_again_phrases)?;
+    let result = db::apply_records(
+        conn,
+        floors,
+        &source_path,
+        "again-phrase-floor",
+        &source_sha256,
+        seen,
+        skipped,
+        false,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    let result = db::apply_qstring_variant_demotions(
+        conn,
+        &caps,
+        &format!("{source_path}#twin-caps"),
+        "again-phrase-twin-cap",
+        &source_sha256,
+        caps.len(),
+        0,
+    )?;
+    remember_records(source_keys, &result);
+    import_results.push(result);
+    Ok(())
+}
+
+fn drop_person_pronoun_variant_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let variants = importers::PERSON_PRONOUN_VARIANTS
+        .iter()
+        .map(|(variant, _)| *variant)
+        .collect::<Vec<_>>();
+    let result = db::delete_bigrams_containing(
+        conn,
+        &variants,
+        "generated/person-pronoun-variant-bigram-removals",
+        "person-pronoun-variant-bigram-removal",
+        &sha256_bytes(b"person-pronoun variant bigram removals v1"),
+    )?;
+    import_results.push(result);
+    Ok(())
+}
+
+// de-tone-policy (chiaki-modern-overlay): each reading has one fixed default.
+const DE_TONE_POLICY: [(&str, &str); 3] = [("nq", "的"), ("0C", "得"), (":_", "地")];
+const DE_TONE_CHARACTERS: [&str; 3] = ["的", "地", "得"];
+
+fn drop_de_tone_policy_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    // PMI rows are expanded to every reading, so 地 can reach ㄉㄜ˙ and 的 ㄉㄧˋ.
+    let tokens = DE_TONE_POLICY
+        .iter()
+        .flat_map(|(qstring, default)| {
+            DE_TONE_CHARACTERS
+                .iter()
+                .filter(move |character| *character != default)
+                .map(move |character| (qstring.to_string(), character.to_string()))
+        })
+        .collect::<Vec<_>>();
+    let result = db::delete_bigram_tokens_at_reading(
+        conn,
+        &tokens,
+        "generated/de-tone-policy-bigram-removals",
+        "de-tone-policy-bigram-removal",
+        &sha256_bytes(b"de-tone policy bigram removals v1"),
+    )?;
+    import_results.push(result);
+    Ok(())
+}
+
+// Readings whose top character is so common that rare-pair bigrams (室→溫,
+// 示→範) must not swap in a homophone; widening the list cost accuracy.
+const DOMINANT_SINGLE_CHARACTERS: [(&str, &str); 2] = [("0_", "是"), ("cf", "到")];
+
+fn drop_dominant_single_char_bigrams(
+    conn: &mut Connection,
+    import_results: &mut Vec<ImportResult>,
+) -> Result<()> {
+    let mut tokens = Vec::new();
+    for (qstring, dominant) in DOMINANT_SINGLE_CHARACTERS {
+        for character in db::single_characters_at_reading(conn, qstring)? {
+            if character != dominant {
+                tokens.push((qstring.to_string(), character));
+            }
+        }
+    }
+    let result = db::delete_bigram_tokens_at_reading(
+        conn,
+        &tokens,
+        "generated/dominant-single-char-bigram-removals",
+        "dominant-single-char-bigram-removal",
+        &sha256_bytes(b"dominant single-char bigram removals v1"),
+    )?;
     import_results.push(result);
     Ok(())
 }
